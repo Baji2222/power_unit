@@ -1,0 +1,1508 @@
+C51 COMPILER V9.60.0.0   MSG_OUT                                                           11/23/2026 11:00:04 PAGE 1   
+
+
+C51 COMPILER V9.60.0.0, COMPILATION OF MODULE MSG_OUT
+OBJECT MODULE PLACED IN .\objects\msg_out.obj
+COMPILER INVOKED BY: D:\Keil_v5\C51\BIN\C51.EXE ..\..\common\src\app\snmp\msg_out.c LARGE OMF2 OPTIMIZE(8,SIZE) BROWSE I
+                    -NTVECTOR(0X1000) INCDIR(.\include;..\include;..\include\asicdrv;..\include\rtk_api;..\..\common\include;..\..\common\sal
+                    -;..\..\common\include\sal;.\include\local;..\..\common\include\rtk_proto\rrcpv3;..\src\web) DEFINE(EMBEDDED_SUPPORT,RTK_
+                    -API_LWPS,SAL_REPLACE,LWS_A_SET,EEE_ENABLE,FLASH_MODE_DUAL,DW8051_CLK_208,FLASH_2M,RTL8367C,INTERNAL_PRIORITY,COMPATIBLE_
+                    -82l,LWS_8G,SCAN_LED_MODE) VARBANKING DEBUG PRINT(.\objects\msg_out.lst) TABS(2) OBJECT(.\objects\msg_out.obj)
+
+line level    source
+
+   1          #pragma STRING (far)
+   2          /**
+   3           * @file
+   4           * SNMP output message processing (RFC1157).
+   5           *
+   6           * Output responses and traps are build in two passes:
+   7           *
+   8           * Pass 0: iterate over the output message backwards to determine encoding lengths
+   9           * Pass 1: the actual forward encoding of internal form into ASN1
+  10           *
+  11           * The single-pass encoding method described by Comer & Stevens
+  12           * requires extra buffer space and copying for reversal of the packet.
+  13           * The buffer requirement can be prohibitively large for big payloads
+  14           * (>= 484) therefore we use the two encoding passes.
+  15           */
+  16          
+  17          /*
+  18           * Copyright (c) 2006 Axon Digital Design B.V., The Netherlands.
+  19           * All rights reserved.
+  20           *
+  21           * Redistribution and use in source and binary forms, with or without modification,
+  22           * are permitted provided that the following conditions are met:
+  23           *
+  24           * 1. Redistributions of source code must retain the above copyright notice,
+  25           *    this list of conditions and the following disclaimer.
+  26           * 2. Redistributions in binary form must reproduce the above copyright notice,
+  27           *    this list of conditions and the following disclaimer in the documentation
+  28           *    and/or other materials provided with the distribution.
+  29           * 3. The name of the author may not be used to endorse or promote products
+  30           *    derived from this software without specific prior written permission.
+  31           *
+  32           * THIS SOFTWARE IS PROVIDED BY THE AUTHOR ``AS IS'' AND ANY EXPRESS OR IMPLIED
+  33           * WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED WARRANTIES OF
+  34           * MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT
+  35           * SHALL THE AUTHOR BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL,
+  36           * EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT
+  37           * OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS
+  38           * INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN
+  39           * CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING
+  40           * IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY
+  41           * OF SUCH DAMAGE.
+  42           *
+  43           * Author: Christiaan Simons <christiaan.simons@axon.tv>
+  44           */
+  45          
+  46          #include <local/config.h>
+  47          #include <snmp/opt.h>
+  48          #include <mem/mem_lib.h>
+  49          
+  50          #if LWIP_SNMP /* don't build if not configured for use in lwipopts.h */
+  51          
+C51 COMPILER V9.60.0.0   MSG_OUT                                                           11/23/2026 11:00:04 PAGE 2   
+
+  52          //#include "lwip/udp.h"
+  53          #include <snmp/snmp.h>
+  54          #include <snmp/snmp_asn1.h>
+  55          #include <snmp/snmp_msg.h>
+  56          #include <snmp/snmp_debug.h>
+  57          #include <lwps/lwps_api.h>
+  58          #include <saltype.h>
+  59          #include <syslog/syslogdefs.h>
+  60          
+  61          #define INVALID_U8_VALUE 255
+  62          
+  63          extern uint8 Get_Response[96];    /* must match web_user.c */
+  64          u32_t linkChangeTime[COMBO_PORT_NUM] = {0, };
+  65          u8_t snmp_authfail_trap_enable = TRUE;
+  66          
+  67          portmask_type snmp_keep_pm = 0;
+  68          //portmask_type snmp_next_pm = 0;
+  69          portmask_type snmp_new_linkdown_pm;
+  70          portmask_type snmp_new_linkup_pm;
+  71          
+  72          u8_t portPoe = 0; /* Global variable for PoE port (port 3) status: 1 = up, 0 = down */
+  73          u8_t portLan = 0; /* Global variable for LAN port (port 4) status: 1 = up, 0 = down */
+  74          
+  75          /** Agent Version constant, 0 = v1 oddity */
+  76          extern s32_t   snmp_version;
+  77          extern struct vb_mem_buf_list_s xdata vb_mem_buf_list;
+  78          extern struct vb_value_list_s  xdata vb_value_list;
+  79          extern struct vb_ident_list_s xdata vb_ident_list; 
+  80          
+  81          #if LWPS_SNMP_TRAP_ENABLE
+  82          
+  83          struct snmp_trap_dst
+  84          {
+  85            /* destination IP address in network order */
+  86            struct ip_addr_s dip;
+  87            /* set to 0 when disabled, >0 when enabled */
+  88            u8_t enable;
+  89          };
+  90          struct snmp_trap_dst trap_dst[SNMP_TRAP_DESTINATIONS];
+  91          /** TRAP message structure */
+  92          struct snmp_msg_trap trap_msg;
+  93          
+  94          u8_t  linkUpDownTrapEnable[COMBO_PORT_NUM] = {1,1,1,1,1,1,1,1};
+  95          
+  96          #define SNMP_TRAP_TYPE_MAXIMAL      6   //4
+  97          #define SNMP_TRAP_TYPE_ADD          1
+  98          #define SNMP_TRAP_TYPE_COLDSTART    (SNMP_GENTRAP_COLDSTART+SNMP_TRAP_TYPE_ADD)
+  99          #define SNMP_TRAP_TYPE_AUTHFAIL     (SNMP_GENTRAP_AUTHFAIL+SNMP_TRAP_TYPE_ADD)
+ 100          #define SNMP_TRAP_TYPE_LINKDOWN     (SNMP_GENTRAP_LINKDOWN+SNMP_TRAP_TYPE_ADD)
+ 101          #define SNMP_TRAP_TYPE_LINKUP       (SNMP_GENTRAP_LINKUP+SNMP_TRAP_TYPE_ADD)
+ 102          #define SNMP_TRAP_TYPE_BATT_LOW     (SNMP_GENTRAP_ENTERPRISESPC+SNMP_TRAP_TYPE_ADD) 
+ 103          #define SNMP_TRAP_TYPE_AC_STATUS    (SNMP_GENTRAP_ENTERPRISESPC+SNMP_TRAP_TYPE_ADD+1) 
+ 104          
+ 105          u8_t snmp_trap_msg_queue[SNMP_TRAP_TYPE_MAXIMAL] = 0;
+ 106          s8_t snmp_trap_msg_index = -1;
+ 107          /* 1.3.6.1.2.1.2.2.1.1.x */
+ 108          s32_t interface_oid[] = {1, 3, 6, 1, 2, 1, 2, 2, 1, 1};
+ 109          u8_t snmp_trap_enable = FALSE;
+ 110          
+ 111          static u16_t snmp_trap_header_sum(struct snmp_msg_trap *m_trap, u16_t vb_len);
+ 112          static u16_t snmp_trap_header_enc(struct snmp_msg_trap *m_trap, u8_t *p);
+ 113          
+C51 COMPILER V9.60.0.0   MSG_OUT                                                           11/23/2026 11:00:04 PAGE 3   
+
+ 114          #endif /* end of LWPS_SNMP_TRAP_ENABLE */
+ 115          
+ 116          lwps_handler_t  snmpHandler;
+ 117          
+ 118          
+ 119          
+ 120          static u16_t snmp_resp_header_sum(struct snmp_msg_pstat *m_stat, u16_t vb_len);
+ 121          static u16_t snmp_varbind_list_sum(struct snmp_varbind_root *root);
+ 122          void snmp_battery_low_trap(void);
+ 123          void snmp_ac_status_trap(uint8 ac_status);
+ 124          u8_t extract_a_value(const char *json_str);
+ 125          void snmp_add_trap(u8_t trap_type);
+ 126          static u16_t snmp_resp_header_enc(struct snmp_msg_pstat *m_stat, u8_t *p);
+ 127          static u16_t snmp_varbind_list_enc(struct snmp_varbind_root *root, u8_t *p, u16_t ofs);
+ 128          char bufferC[4] = {0}; // Buffer to store the number
+ 129          
+ 130          // The fixed function from earlier
+ 131          /*
+ 132           * Function: extract_c_value
+ 133           * -------------------------
+ 134           * Extracts battery percentage value from JSON string.
+ 135           * Searches for "C": pattern and returns integer value.
+ 136           * Returns -1 if key not found or value invalid.
+ 137           */
+ 138          u8_t extract_c_value(const char *json_str) {
+ 139   1          u8_t value = 0;
+ 140   1          const char *key = "\"C\":";
+ 141   1          char *key_pos = strstr(json_str, key);
+ 142   1          if (key_pos == NULL) {
+ 143   2              return -1; // Key not found
+ 144   2          }
+ 145   1      
+ 146   1          key_pos += strlen(key);
+ 147   1          while (*key_pos == ' ' || *key_pos == '\t') {
+ 148   2              key_pos++;
+ 149   2          }
+ 150   1      
+ 151   1          if (*key_pos >= '0' && *key_pos <= '9') {
+ 152   2              
+ 153   2              int i = 0;
+ 154   2              // Copy digits until a non-digit is encountered
+ 155   2              while (*key_pos >= '0' && *key_pos <= '9' && i < sizeof(bufferC) - 1) {
+ 156   3                  bufferC[i++] = *key_pos++;
+ 157   3              }
+ 158   2              bufferC[i] = '\0'; // Null-terminate the string
+ 159   2              printf("battery Percentage: %s\r\n",bufferC);
+ 160   2              value = atoi(bufferC);
+ 161   2          } else {
+ 162   2              return -1; // Invalid value
+ 163   2          }
+ 164   1      
+ 165   1          return value;
+ 166   1      }
+ 167          
+ 168          
+ 169          
+ 170          /**
+ 171           * Sends a 'getresponse' message to the request originator.
+ 172           *
+ 173           * @param m_stat points to the current message request state source
+ 174           * @return ERR_OK when success, ERR_MEM if we're out of memory
+ 175           *
+C51 COMPILER V9.60.0.0   MSG_OUT                                                           11/23/2026 11:00:04 PAGE 4   
+
+ 176           * @note the caller is responsible for filling in outvb in the m_stat
+ 177           * and provide error-status and index (except for tooBig errors) ...
+ 178           */
+ 179           
+ 180          /*
+ 181           * Function: snmp_send_response
+ 182           * ----------------------------
+ 183           * Sends SNMP response message to request originator.
+ 184           * Performs two-pass encoding: pass 0 calculates lengths, pass 1 encodes.
+ 185           * Handles tooBig errors by retrying with empty varbind list.
+ 186           */
+ 187          err_t
+ 188          snmp_send_response(struct snmp_msg_pstat *m_stat)
+ 189          {
+ 190   1        struct snmp_varbind_root  emptyvb = {NULL, NULL, 0, 0, 0};
+ 191   1        int32  socketId;
+ 192   1        u8_t   *p;
+ 193   1        u16_t  tot_len;
+ 194   1        err_t  err;
+ 195   1        u16_t retval;
+ 196   1      
+ 197   1        DBG_SNMP_PRINTF(("[%s][%d][m_stat->error_status=0x%04x]\n", \
+ 198   1            __FILE__, (uint16)__LINE__, (uint16)m_stat->error_status));
+ 199   1        /* pass 0, calculate length fields */
+ 200   1        tot_len = snmp_varbind_list_sum(&m_stat->outvb);
+ 201   1        tot_len = snmp_resp_header_sum(m_stat, tot_len);
+ 202   1       /* try allocating pbuf(s) for complete response */
+ 203   1        p = malloc_tx_buf(1518UL);
+ 204   1        
+ 205   1        if (p == NULL)
+ 206   1        {
+ 207   2          DBG_SNMP_PRINTF(("snmp_snd_response() tooBig\n"));
+ 208   2      
+ 209   2          /* can't construct reply, return error-status tooBig */
+ 210   2          m_stat->error_status = SNMP_ES_TOOBIG;
+ 211   2          m_stat->error_index = 0;
+ 212   2          /* pass 0, recalculate lengths, for empty varbind-list */
+ 213   2          tot_len = snmp_varbind_list_sum(&emptyvb);
+ 214   2          tot_len = snmp_resp_header_sum(m_stat, tot_len);
+ 215   2          /* retry allocation once for header and empty varbind-list */
+ 216   2        }
+ 217   1        if (p != NULL)
+ 218   1        {
+ 219   2          /* first pbuf alloc try or retry alloc success */
+ 220   2          u16_t ofs;
+ 221   2      
+ 222   2          /* pass 1, size error, encode packet ino the pbuf(s) */
+ 223   2        DBG_SNMP_PRINTF(("[%s][%d]\n", __FILE__, (uint16)__LINE__));
+ 224   2          ofs = snmp_resp_header_enc(m_stat, p);
+ 225   2          if (m_stat->error_status == SNMP_ES_TOOBIG)
+ 226   2          {
+ 227   3            snmp_varbind_list_enc(&emptyvb, p, ofs);
+ 228   3          }
+ 229   2          else
+ 230   2          {
+ 231   3            DBG_SNMP_PRINTF(("[%s][%d][m_stat->error_status=0x%04x]\n", \
+ 232   3            __FILE__, (uint16)__LINE__, (uint16)m_stat->error_status));
+ 233   3          
+ 234   3            retval = snmp_varbind_list_enc(&m_stat->outvb, p, ofs);
+ 235   3          }
+ 236   2        /** @todo do we need separate rx and tx pcbs for threaded case? */
+ 237   2          /** connect to the originating source */
+C51 COMPILER V9.60.0.0   MSG_OUT                                                           11/23/2026 11:00:04 PAGE 5   
+
+ 238   2        DBG_SNMP_PRINTF(("[%s][%d][tot_len=%d]\n", __FILE__, (uint16)__LINE__, \
+ 239   2            (uint16)tot_len));
+ 240   2        socketId = lwps_socket(LWPS_L3TYPE_IP, LWPS_L4TYPE_UDP, snmpHandler);
+ 241   2        if (socketId < 0)
+ 242   2        {
+ 243   3          OSAL_PRINTF("[%s][%d]SNMP Connect Error! alloc socket failed!\n", __FILE__, (uint16)__LINE__);
+ 244   3          lwps_close(socketId);
+ 245   3          return ERR_CONN;
+ 246   3        }
+ 247   2        
+ 248   2        if (LWPS_OK != lwps_sendto(socketId, p, tot_len, m_stat->sip, m_stat->sp))
+ 249   2        {
+ 250   3          OSAL_PRINTF("SNMP Send Error! alloc socket failed!\n");
+ 251   3          lwps_close(socketId);
+ 252   3          return ERR_CONN;
+ 253   3        }
+ 254   2        
+ 255   2          if (err == ERR_MEM)
+ 256   2          {
+ 257   3            /** @todo release some memory, retry and return tooBig? tooMuchHassle? */
+ 258   3            err = ERR_MEM;
+ 259   3          }
+ 260   2          else
+ 261   2          {
+ 262   3            err = ERR_OK;
+ 263   3          }
+ 264   2          /** disassociate remote address and port with this pcb */
+ 265   2      
+ 266   2          lwps_close(socketId);
+ 267   2      
+ 268   2          DBG_SNMP_PRINTF( ("snmp_snd_response() done\n"));
+ 269   2          return err;
+ 270   2        }
+ 271   1        else
+ 272   1        {
+ 273   2          /* first pbuf alloc try or retry alloc failed
+ 274   2             very low on memory, couldn't return tooBig */
+ 275   2          return ERR_MEM;
+ 276   2        }
+ 277   1      }
+ 278          
+ 279          
+ 280          /**
+ 281           * Sums response header field lengths from tail to head and
+ 282           * returns resp_header_lengths for second encoding pass.
+ 283           *
+ 284           * @param vb_len varbind-list length
+ 285           * @param rhl points to returned header lengths
+ 286           * @return the required lenght for encoding the response header
+ 287           */
+ 288          /*
+ 289           * Function: snmp_resp_header_sum
+ 290           * ------------------------------
+ 291           * Calculates total length for SNMP response header.
+ 292           * Sums lengths of version, community, PDU header, and varbind list.
+ 293           * Stores individual lengths in response header structure.
+ 294           */
+ 295          static u16_t
+ 296          snmp_resp_header_sum(struct snmp_msg_pstat *m_stat, u16_t vb_len)
+ 297          {
+ 298   1        u16_t tot_len;
+ 299   1        struct snmp_resp_header_lengths *rhl;
+C51 COMPILER V9.60.0.0   MSG_OUT                                                           11/23/2026 11:00:04 PAGE 6   
+
+ 300   1      
+ 301   1        rhl = &m_stat->rhl;
+ 302   1        tot_len = vb_len;
+ 303   1        snmp_asn1_enc_s32t_cnt(m_stat->error_index, &rhl->erridxlen);
+ 304   1        snmp_asn1_enc_length_cnt(rhl->erridxlen, &rhl->erridxlenlen);
+ 305   1        tot_len += 1 + rhl->erridxlenlen + rhl->erridxlen;
+ 306   1      
+ 307   1        snmp_asn1_enc_s32t_cnt(m_stat->error_status, &rhl->errstatlen);
+ 308   1        snmp_asn1_enc_length_cnt(rhl->errstatlen, &rhl->errstatlenlen);
+ 309   1        tot_len += 1 + rhl->errstatlenlen + rhl->errstatlen;
+ 310   1      
+ 311   1        snmp_asn1_enc_s32t_cnt(m_stat->rid, &rhl->ridlen);
+ 312   1        snmp_asn1_enc_length_cnt(rhl->ridlen, &rhl->ridlenlen);
+ 313   1        tot_len += 1 + rhl->ridlenlen + rhl->ridlen;
+ 314   1      
+ 315   1        rhl->pdulen = tot_len;
+ 316   1        snmp_asn1_enc_length_cnt(rhl->pdulen, &rhl->pdulenlen);
+ 317   1        tot_len += 1 + rhl->pdulenlen;
+ 318   1      
+ 319   1        rhl->comlen = m_stat->com_strlen;
+ 320   1        snmp_asn1_enc_length_cnt(rhl->comlen, &rhl->comlenlen);
+ 321   1        tot_len += 1 + rhl->comlenlen + rhl->comlen;
+ 322   1      
+ 323   1        snmp_asn1_enc_s32t_cnt(snmp_version, &rhl->verlen);
+ 324   1        snmp_asn1_enc_length_cnt(rhl->verlen, &rhl->verlenlen);
+ 325   1        tot_len += 1 + rhl->verlen + rhl->verlenlen;
+ 326   1      
+ 327   1        rhl->seqlen = tot_len;
+ 328   1        snmp_asn1_enc_length_cnt(rhl->seqlen, &rhl->seqlenlen);
+ 329   1        tot_len += 1 + rhl->seqlenlen;
+ 330   1      
+ 331   1        return tot_len;
+ 332   1      }
+ 333          
+ 334          /**
+ 335           * Sums varbind lengths from tail to head and
+ 336           * annotates lengths in varbind for second encoding pass.
+ 337           *
+ 338           * @param root points to the root of the variable binding list
+ 339           * @return the required lenght for encoding the variable bindings
+ 340           */
+ 341          /*
+ 342           * Function: snmp_varbind_list_sum
+ 343           * -------------------------------
+ 344           * Calculates total length for varbind list encoding.
+ 345           * Iterates through list from tail to head computing lengths.
+ 346           * Stores individual varbind lengths for second pass.
+ 347           */
+ 348          static u16_t
+ 349          snmp_varbind_list_sum(struct snmp_varbind_root *root) large
+ 350          {
+ 351   1        struct snmp_varbind *vb;
+ 352   1        u32_t *uint_ptr;
+ 353   1        s32_t *sint_ptr;
+ 354   1        u16_t tot_len;
+ 355   1      
+ 356   1        DBG_SNMP_PRINTF(("[%s][%d]\n", __FILE__, (uint16)__LINE__));
+ 357   1      
+ 358   1        tot_len = 0;
+ 359   1        vb = root->tail;
+ 360   1        while ( vb != NULL )
+ 361   1        {
+C51 COMPILER V9.60.0.0   MSG_OUT                                                           11/23/2026 11:00:04 PAGE 7   
+
+ 362   2          /* encoded value lenght depends on type */
+ 363   2          switch (vb->value_type)
+ 364   2          {
+ 365   3            case (SNMP_ASN1_UNIV | SNMP_ASN1_PRIMIT | SNMP_ASN1_INTEG):
+ 366   3              sint_ptr = vb->value;
+ 367   3              snmp_asn1_enc_s32t_cnt(*sint_ptr, &vb->vlen);
+ 368   3              break;
+ 369   3          case (SNMP_ASN1_APPLIC | SNMP_ASN1_PRIMIT | SNMP_ASN1_COUNTER64):
+ 370   3            /*TODO:  counter64 decode support. Currently, we just change it to COUNT32 */
+ 371   3            uint_ptr = vb->value;
+ 372   3          snmp_asn1_enc_u64t_cnt(uint_ptr, &vb->vlen);
+ 373   3          break;
+ 374   3            case (SNMP_ASN1_APPLIC | SNMP_ASN1_PRIMIT | SNMP_ASN1_COUNTER):
+ 375   3            case (SNMP_ASN1_APPLIC | SNMP_ASN1_PRIMIT | SNMP_ASN1_GAUGE):
+ 376   3            case (SNMP_ASN1_APPLIC | SNMP_ASN1_PRIMIT | SNMP_ASN1_TIMETICKS):
+ 377   3              uint_ptr = vb->value;
+ 378   3              snmp_asn1_enc_u32t_cnt(*uint_ptr, &vb->vlen);
+ 379   3              break;
+ 380   3            case (SNMP_ASN1_UNIV | SNMP_ASN1_PRIMIT | SNMP_ASN1_OC_STR):
+ 381   3            case (SNMP_ASN1_UNIV | SNMP_ASN1_PRIMIT | SNMP_ASN1_NUL):
+ 382   3            case (SNMP_ASN1_APPLIC | SNMP_ASN1_PRIMIT | SNMP_ASN1_IPADDR):
+ 383   3            case (SNMP_ASN1_APPLIC | SNMP_ASN1_PRIMIT | SNMP_ASN1_OPAQUE):
+ 384   3              vb->vlen = vb->value_len;
+ 385   3              break;
+ 386   3            case (SNMP_ASN1_UNIV | SNMP_ASN1_PRIMIT | SNMP_ASN1_OBJ_ID):
+ 387   3              sint_ptr = vb->value;
+ 388   3              snmp_asn1_enc_oid_cnt(vb->value_len / sizeof(s32_t), sint_ptr, &vb->vlen);
+ 389   3              break;
+ 390   3            default:
+ 391   3              /* unsupported type */
+ 392   3              vb->vlen = 0;
+ 393   3              break;
+ 394   3          };
+ 395   2          /* encoding length of value length field */
+ 396   2          snmp_asn1_enc_length_cnt(vb->vlen, &vb->vlenlen);
+ 397   2          snmp_asn1_enc_oid_cnt(vb->ident_len, vb->ident, &vb->olen);
+ 398   2          snmp_asn1_enc_length_cnt(vb->olen, &vb->olenlen);
+ 399   2      
+ 400   2          vb->seqlen = 1 + vb->vlenlen + vb->vlen;
+ 401   2          vb->seqlen += 1 + vb->olenlen + vb->olen;
+ 402   2          snmp_asn1_enc_length_cnt(vb->seqlen, &vb->seqlenlen);
+ 403   2      
+ 404   2          /* varbind seq */
+ 405   2          tot_len += 1 + vb->seqlenlen + vb->seqlen;
+ 406   2      
+ 407   2          vb = vb->prev;
+ 408   2        }
+ 409   1      
+ 410   1        /* varbind-list seq */
+ 411   1        root->seqlen = tot_len;
+ 412   1        snmp_asn1_enc_length_cnt(root->seqlen, &root->seqlenlen);
+ 413   1        tot_len += 1 + root->seqlenlen;
+ 414   1      
+ 415   1        return tot_len;
+ 416   1      }
+ 417          
+ 418          /**
+ 419           * Encodes response header from head to tail.
+ 420           */
+ 421          /*
+ 422           * Function: snmp_resp_header_enc
+ 423           * ------------------------------
+C51 COMPILER V9.60.0.0   MSG_OUT                                                           11/23/2026 11:00:04 PAGE 8   
+
+ 424           * Encodes SNMP response header into buffer.
+ 425           * Writes version, community, PDU type, request ID, error status/index.
+ 426           * Returns updated offset after header encoding.
+ 427           */
+ 428          static u16_t
+ 429          snmp_resp_header_enc(struct snmp_msg_pstat *m_stat, u8_t *p)
+ 430          {
+ 431   1        u16_t ofs;
+ 432   1      
+ 433   1        ofs = 0;
+ 434   1        snmp_asn1_enc_type(p, ofs, (SNMP_ASN1_UNIV | SNMP_ASN1_CONSTR | SNMP_ASN1_SEQ));
+ 435   1        ofs += 1;
+ 436   1        snmp_asn1_enc_length(p, ofs, m_stat->rhl.seqlen);
+ 437   1        ofs += m_stat->rhl.seqlenlen;
+ 438   1      
+ 439   1        snmp_asn1_enc_type(p, ofs, (SNMP_ASN1_UNIV | SNMP_ASN1_PRIMIT | SNMP_ASN1_INTEG));
+ 440   1        ofs += 1;
+ 441   1        snmp_asn1_enc_length(p, ofs, m_stat->rhl.verlen);
+ 442   1        ofs += m_stat->rhl.verlenlen;
+ 443   1        snmp_asn1_enc_s32t(p, ofs, m_stat->rhl.verlen, snmp_version);
+ 444   1        ofs += m_stat->rhl.verlen;
+ 445   1      
+ 446   1        snmp_asn1_enc_type(p, ofs, (SNMP_ASN1_UNIV | SNMP_ASN1_PRIMIT | SNMP_ASN1_OC_STR));
+ 447   1        ofs += 1;
+ 448   1        snmp_asn1_enc_length(p, ofs, m_stat->rhl.comlen);
+ 449   1        ofs += m_stat->rhl.comlenlen;
+ 450   1        snmp_asn1_enc_raw(p, ofs, m_stat->rhl.comlen, m_stat->community);
+ 451   1        ofs += m_stat->rhl.comlen;
+ 452   1      
+ 453   1        snmp_asn1_enc_type(p, ofs, (SNMP_ASN1_CONTXT | SNMP_ASN1_CONSTR | SNMP_ASN1_PDU_GET_RESP));
+ 454   1        ofs += 1;
+ 455   1        snmp_asn1_enc_length(p, ofs, m_stat->rhl.pdulen);
+ 456   1        ofs += m_stat->rhl.pdulenlen;
+ 457   1      
+ 458   1        snmp_asn1_enc_type(p, ofs, (SNMP_ASN1_UNIV | SNMP_ASN1_PRIMIT | SNMP_ASN1_INTEG));
+ 459   1        ofs += 1;
+ 460   1        snmp_asn1_enc_length(p, ofs, m_stat->rhl.ridlen);  
+ 461   1        ofs += m_stat->rhl.ridlenlen;
+ 462   1        snmp_asn1_enc_s32t(p, ofs, m_stat->rhl.ridlen, m_stat->rid);
+ 463   1        ofs += m_stat->rhl.ridlen;
+ 464   1      
+ 465   1        snmp_asn1_enc_type(p, ofs, (SNMP_ASN1_UNIV | SNMP_ASN1_PRIMIT | SNMP_ASN1_INTEG));
+ 466   1        ofs += 1;
+ 467   1        snmp_asn1_enc_length(p, ofs, m_stat->rhl.errstatlen);
+ 468   1        ofs += m_stat->rhl.errstatlenlen;
+ 469   1        snmp_asn1_enc_s32t(p, ofs, m_stat->rhl.errstatlen, m_stat->error_status);
+ 470   1        ofs += m_stat->rhl.errstatlen;
+ 471   1      
+ 472   1        snmp_asn1_enc_type(p, ofs, (SNMP_ASN1_UNIV | SNMP_ASN1_PRIMIT | SNMP_ASN1_INTEG));
+ 473   1        ofs += 1;
+ 474   1        snmp_asn1_enc_length(p, ofs, m_stat->rhl.erridxlen);
+ 475   1        ofs += m_stat->rhl.erridxlenlen;
+ 476   1        snmp_asn1_enc_s32t(p, ofs, m_stat->rhl.erridxlen, m_stat->error_index);
+ 477   1        ofs += m_stat->rhl.erridxlen;
+ 478   1      
+ 479   1        return ofs;
+ 480   1      }
+ 481          
+ 482          /**
+ 483           * Encodes varbind list from head to tail.
+ 484           */
+ 485          /*
+C51 COMPILER V9.60.0.0   MSG_OUT                                                           11/23/2026 11:00:04 PAGE 9   
+
+ 486           * Function: snmp_varbind_list_enc
+ 487           * -------------------------------
+ 488           * Encodes varbind list into buffer from head to tail.
+ 489           * Writes OID, value type, and value for each varbind.
+ 490           * Handles multiple ASN.1 types (integer, counter, string, etc.).
+ 491           */
+ 492          static u16_t
+ 493          snmp_varbind_list_enc(struct snmp_varbind_root *root, u8_t *p, u16_t ofs)
+ 494          {
+ 495   1        struct snmp_varbind *vb;
+ 496   1        s32_t *sint_ptr;
+ 497   1        u32_t *uint_ptr;
+ 498   1        u8_t *raw_ptr;
+ 499   1      
+ 500   1        DBG_SNMP_PRINTF(("[%s][%d]\n", __FILE__, (uint16)__LINE__));
+ 501   1        snmp_asn1_enc_type(p, ofs, (SNMP_ASN1_UNIV | SNMP_ASN1_CONSTR | SNMP_ASN1_SEQ));
+ 502   1        ofs += 1;
+ 503   1        snmp_asn1_enc_length(p, ofs, root->seqlen);
+ 504   1        ofs += root->seqlenlen;
+ 505   1      
+ 506   1        vb = root->head;
+ 507   1        while ( vb != NULL )
+ 508   1        {
+ 509   2          snmp_asn1_enc_type(p, ofs, (SNMP_ASN1_UNIV | SNMP_ASN1_CONSTR | SNMP_ASN1_SEQ));
+ 510   2          ofs += 1;
+ 511   2          snmp_asn1_enc_length(p, ofs, vb->seqlen);
+ 512   2          ofs += vb->seqlenlen;
+ 513   2      
+ 514   2          snmp_asn1_enc_type(p, ofs, (SNMP_ASN1_UNIV | SNMP_ASN1_PRIMIT | SNMP_ASN1_OBJ_ID));
+ 515   2          ofs += 1;
+ 516   2          snmp_asn1_enc_length(p, ofs, vb->olen);
+ 517   2          ofs += vb->olenlen;
+ 518   2          snmp_asn1_enc_oid(p, ofs, vb->ident_len, &vb->ident[0]);
+ 519   2          ofs += vb->olen;
+ 520   2      
+ 521   2          snmp_asn1_enc_type(p, ofs, vb->value_type);
+ 522   2          ofs += 1;
+ 523   2          snmp_asn1_enc_length(p, ofs, vb->vlen);
+ 524   2          ofs += vb->vlenlen;
+ 525   2      
+ 526   2          switch (vb->value_type)
+ 527   2          {
+ 528   3            case (SNMP_ASN1_UNIV | SNMP_ASN1_PRIMIT | SNMP_ASN1_INTEG):
+ 529   3              sint_ptr = vb->value;
+ 530   3              snmp_asn1_enc_s32t(p, ofs, vb->vlen, *sint_ptr);
+ 531   3              break;
+ 532   3          case (SNMP_ASN1_APPLIC | SNMP_ASN1_PRIMIT | SNMP_ASN1_COUNTER64):
+ 533   3            /*TODO:  counter64 decode support. Currently, we just change it to COUNT32 */
+ 534   3            uint_ptr = vb->value;
+ 535   3              snmp_asn1_enc_u64t(p, ofs, vb->vlen, uint_ptr);
+ 536   3          break;
+ 537   3            case (SNMP_ASN1_APPLIC | SNMP_ASN1_PRIMIT | SNMP_ASN1_COUNTER):
+ 538   3            case (SNMP_ASN1_APPLIC | SNMP_ASN1_PRIMIT | SNMP_ASN1_GAUGE):
+ 539   3            case (SNMP_ASN1_APPLIC | SNMP_ASN1_PRIMIT | SNMP_ASN1_TIMETICKS):
+ 540   3              uint_ptr = vb->value;
+ 541   3              snmp_asn1_enc_u32t(p, ofs, vb->vlen, *uint_ptr);
+ 542   3              break;
+ 543   3            case (SNMP_ASN1_UNIV | SNMP_ASN1_PRIMIT | SNMP_ASN1_OC_STR):
+ 544   3            case (SNMP_ASN1_APPLIC | SNMP_ASN1_PRIMIT | SNMP_ASN1_IPADDR):
+ 545   3            case (SNMP_ASN1_APPLIC | SNMP_ASN1_PRIMIT | SNMP_ASN1_OPAQUE):
+ 546   3              raw_ptr = vb->value;
+ 547   3              snmp_asn1_enc_raw(p, ofs, vb->vlen, raw_ptr);
+C51 COMPILER V9.60.0.0   MSG_OUT                                                           11/23/2026 11:00:04 PAGE 10  
+
+ 548   3              break;
+ 549   3            case (SNMP_ASN1_UNIV | SNMP_ASN1_PRIMIT | SNMP_ASN1_NUL):
+ 550   3              break;
+ 551   3            case (SNMP_ASN1_UNIV | SNMP_ASN1_PRIMIT | SNMP_ASN1_OBJ_ID):
+ 552   3              sint_ptr = vb->value;
+ 553   3              snmp_asn1_enc_oid(p, ofs, vb->value_len / sizeof(s32_t), sint_ptr);
+ 554   3              break;
+ 555   3            default:
+ 556   3              /* unsupported type */
+ 557   3              break;
+ 558   3          };
+ 559   2          ofs += vb->vlen;
+ 560   2          vb = vb->next;
+ 561   2        }
+ 562   1        return ofs;
+ 563   1      }
+ 564          
+ 565          #if LWPS_SNMP_TRAP_ENABLE
+ 566          
+ 567          /*
+ 568           * Function: snmp_trap_set_enable
+ 569           * ------------------------------
+ 570           * Enables SNMP trap functionality globally.
+ 571           * Sets trap enable flag to TRUE for trap transmission.
+ 572           */
+ 573          void snmp_trap_set_enable(void){
+ 574   1          snmp_trap_enable = TRUE;
+ 575   1      }
+ 576          
+ 577          /*
+ 578           * Function: snmp_linkUpdownTrap_set_enable
+ 579           * ----------------------------------------
+ 580           * Enables/disables link up/down traps for specific port.
+ 581           * Sets port-specific trap enable flag.
+ 582           */
+ 583          void snmp_linkUpdownTrap_set_enable(u8_t portid,  u8_t enable)
+ 584          {
+ 585   1           linkUpDownTrapEnable[portid] = enable;
+ 586   1      }
+ 587          
+ 588          /*
+ 589           * Function: snmp_linkUpdownTrap_get_enable
+ 590           * ----------------------------------------
+ 591           * Gets link up/down trap enable status for specific port.
+ 592           * Returns port-specific trap enable flag.
+ 593           */
+ 594          void snmp_linkUpdownTrap_get_enable(u8_t portid,  u8_t *pEnable)
+ 595          {
+ 596   1           *pEnable = linkUpDownTrapEnable[portid];
+ 597   1      }
+ 598          
+ 599          /*
+ 600           * Function: snmp_get_snmpenableauthentraps
+ 601           * ----------------------------------------
+ 602           * Returns authentication trap enable status.
+ 603           * Used for SNMPv1/v2c authentication failure trap control.
+ 604           */
+ 605          void snmp_get_snmpenableauthentraps(u8_t *pEnable)
+ 606          {
+ 607   1          *pEnable = snmp_authfail_trap_enable;
+ 608   1      }
+ 609              
+C51 COMPILER V9.60.0.0   MSG_OUT                                                           11/23/2026 11:00:04 PAGE 11  
+
+ 610          /*
+ 611           * Function: snmp_trap_linkChange
+ 612           * ------------------------------
+ 613           * Sends link up/down traps for port state changes.
+ 614           * Creates varbind with interface index for ports 3 and 4.
+ 615           * Updates syslog and link change time for affected ports.
+ 616           */
+ 617          static void snmp_trap_linkChange(u8_t link_state)
+ 618          {
+ 619   1          /* 1.3.6.1.2.1.2.2.1.1.x */
+ 620   1          s32_t interface_oid_Interface[] = {1, 3, 6, 1, 2, 1, 2, 2, 1, 1};
+ 621   1          struct snmp_varbind *vb;
+ 622   1          portmask_type change_type_pm;
+ 623   1          u8_t i;
+ 624   1      
+ 625   1          trap_msg.outvb.head = NULL;
+ 626   1          trap_msg.outvb.tail = NULL;
+ 627   1          trap_msg.outvb.count = 0;
+ 628   1          vb = NULL;
+ 629   1      
+ 630   1          if (link_state == SNMP_GENTRAP_LINKDOWN)
+ 631   1          {
+ 632   2              change_type_pm = snmp_new_linkdown_pm;
+ 633   2          }
+ 634   1          else if (link_state == SNMP_GENTRAP_LINKUP)
+ 635   1          {
+ 636   2              change_type_pm = snmp_new_linkup_pm;
+ 637   2          }
+ 638   1          else /* impossible */
+ 639   1          {
+ 640   2              return;
+ 641   2          }
+ 642   1      
+ 643   1          /* Check if any relevant ports (3 or 4) have changed */
+ 644   1          for (i = 0; i < INTERFACE_NUMBER; i++)
+ 645   1          {
+ 646   2              if (change_type_pm & (1UL << i))
+ 647   2              {
+ 648   3                  if (linkUpDownTrapEnable[i] != 1)
+ 649   3                      continue;
+ 650   3                  /* Only process ports 3 (index 2) and 4 (index 3) */
+ 651   3                  if (i != 2 && i != 3)
+ 652   3                      continue;
+ 653   3      
+ 654   3                  if (link_state == SNMP_GENTRAP_LINKDOWN)
+ 655   3                      syslog_add_new_buf_entry(SYSLOG_MSG_PORT_LINK_DOWN, (uint32)(i + 1UL));
+ 656   3                  else if (link_state == SNMP_GENTRAP_LINKUP)
+ 657   3                      syslog_add_new_buf_entry(SYSLOG_MSG_PORT_LINK_UP, (uint32)(i + 1UL));
+ 658   3      
+ 659   3                  GET_FREE_VB_MEM_BUF(vb);
+ 660   3                  memset(vb, 0x00, sizeof(struct snmp_varbind));
+ 661   3      
+ 662   3                  if (vb != NULL)
+ 663   3                  {
+ 664   4                      vb->next = NULL;
+ 665   4                      vb->prev = NULL;
+ 666   4      
+ 667   4                      vb->ident_len = (sizeof(interface_oid_Interface) / 4) + 1;
+ 668   4                      GET_FREE_VB_IDENT_BUF(vb->ident);
+*** WARNING C182 IN LINE 668 OF ..\..\common\src\app\snmp\msg_out.c: pointer to different objects
+ 669   4                      memset(vb->ident, 0x00, sizeof(struct vb_ident_buf_s));
+ 670   4                      if (vb->ident != NULL)
+C51 COMPILER V9.60.0.0   MSG_OUT                                                           11/23/2026 11:00:04 PAGE 12  
+
+ 671   4                      {
+ 672   5                          memcpy(vb->ident, interface_oid_Interface, sizeof(interface_oid_Interface));
+ 673   5                          vb->ident[vb->ident_len - 1] = (s32_t)(i + 1L); /* OID ends with port number */
+ 674   5                      }
+ 675   4                      else
+ 676   4                      {
+ 677   5                          snmp_varbind_list_free(&trap_msg.outvb);
+ 678   5                          return;
+ 679   5                      }
+ 680   4      
+ 681   4                      vb->value_type = (SNMP_ASN1_UNIV | SNMP_ASN1_PRIMIT | SNMP_ASN1_INTEG);
+ 682   4                      vb->value_len = sizeof(s32_t);
+ 683   4                      GET_FREE_VB_VAL_BUF(vb->value);
+ 684   4                      memset(vb->value, 0x00, sizeof(struct vb_value_buf_s));
+ 685   4                      if (vb->value != NULL)
+ 686   4                      {
+ 687   5                          /* Map port 3 (index 2) to value 1, port 4 (index 3) to value 2 */
+ 688   5                          if (i == 2)
+ 689   5                              *((u32_t *)vb->value) = 1UL; /* Port 3 */
+ 690   5                          else if (i == 3)
+ 691   5                              *((u32_t *)vb->value) = 2UL; /* Port 4 */
+ 692   5                          
+ 693   5                          snmp_varbind_tail_add(&trap_msg.outvb, vb);
+ 694   5                      }
+ 695   4                      else
+ 696   4                      {
+ 697   5                          snmp_varbind_free(vb);
+ 698   5                          snmp_varbind_list_free(&trap_msg.outvb);
+ 699   5                          return;
+ 700   5                      }
+ 701   4                  }
+ 702   3                  else
+ 703   3                  {
+ 704   4                      snmp_varbind_list_free(&trap_msg.outvb);
+ 705   4                      return;
+ 706   4                  }
+ 707   3              }
+ 708   2          }
+ 709   1      
+ 710   1          /* Only send trap if variable bindings were added */
+ 711   1          if (trap_msg.outvb.count > 0)
+ 712   1          {
+ 713   2              snmp_send_trap(link_state, NULL, 0);
+ 714   2              snmp_varbind_list_free(&trap_msg.outvb);
+ 715   2              RESET_VB_BUFS();
+ 716   2          }
+ 717   1      }
+ 718          
+ 719          u8_t last_ac_status = INVALID_U8_VALUE;
+ 720          u8_t last_battery_percentage = INVALID_U8_VALUE;
+ 721          u8_t enable_trap_flag = 0;
+ 722          
+ 723          
+ 724          extern uint8 start_pdu_status;
+ 725          extern uint8 start_rtc_data;
+ 726          extern uint8 start_alarm_data;
+ 727          extern uint8 uart_tx_hold;
+ 728          uint8 counter = 0;
+ 729          /*
+ 730           * Function: snmp_timer_tick
+ 731           * -------------------------
+ 732           * Periodic timer handler for SNMP trap processing.
+C51 COMPILER V9.60.0.0   MSG_OUT                                                           11/23/2026 11:00:04 PAGE 13  
+
+ 733           * Reads JSON data for battery and AC status.
+ 734           * Sends traps on status changes and processes queued traps.
+ 735           * Requires ARP resolution before sending traps.
+ 736           */
+ 737          void snmp_timer_tick() {
+ 738   1          static u8_t snmp_trap_test_time = 0;
+ 739   1          u8_t i = 0, current_ac_status = 0, current_battery_percentage = 0;
+ 740   1          current_battery_percentage = extract_c_value(Get_Response);
+ 741   1          current_ac_status = extract_a_value(Get_Response);
+ 742   1      
+ 743   1          if(uart_tx_hold)
+ 744   1          {
+ 745   2              uart_tx_hold--;
+ 746   2          }
+ 747   1          else if(start_pdu_status)
+ 748   1          {
+ 749   2              printf("GET_STATUS\r\n");
+ 750   2               start_pdu_status = 0;
+ 751   2          }
+ 752   1          
+ 753   1          if(start_rtc_data)
+ 754   1          {
+ 755   2              printf("GET_RTC\r\n");
+ 756   2              start_rtc_data = 0;
+ 757   2      
+ 758   2          }
+ 759   1          
+ 760   1          // Validate extracted values (assuming valid range for battery: 0-100, AC: 0 or 1)
+ 761   1          if (current_battery_percentage > 100 || current_ac_status > 1) {
+ 762   2              // printf("Invalid data: battery=%u, ac=%u\n", current_battery_percentage, current_ac_status);
+ 763   2              return; // Skip processing if data is invalid
+ 764   2          }
+ 765   1      
+ 766   1          if (enable_trap_flag == 1) {
+ 767   2              // Battery low trap logic
+ 768   2            if (last_battery_percentage == INVALID_U8_VALUE || current_battery_percentage != last_battery_percen
+             -tage) {
+ 769   3                  // printf("Sending BATT_LOW trap: battery=%u\n", current_battery_percentage);
+ 770   3                  snmp_add_trap(SNMP_TRAP_TYPE_BATT_LOW);
+ 771   3               last_battery_percentage = current_battery_percentage; // Always update last value
+ 772   3              }
+ 773   2             
+ 774   2      
+ 775   2              // AC status trap logic
+ 776   2              if (last_ac_status == INVALID_U8_VALUE || current_ac_status != last_ac_status) {
+ 777   3                  // printf("Sending AC_STATUS trap: ac=%u\n", current_ac_status);
+ 778   3                  snmp_add_trap(SNMP_TRAP_TYPE_AC_STATUS);
+ 779   3                  last_ac_status = current_ac_status; // Update last value
+ 780   3              }
+ 781   2          }
+ 782   1      
+ 783   1          if ((-1 == snmp_trap_msg_index) || (FALSE == snmp_trap_enable)) {
+ 784   2              return;
+ 785   2          }
+ 786   1      
+ 787   1          snmp_trap_test_time++;
+ 788   1      
+ 789   1          if (LWPS_OK != lwps_arp_check(trap_dst[0].dip)) {
+ 790   2              if (snmp_trap_test_time >= LWPS_SNMP_TRAP_TESTTIME) {
+ 791   3                  // printf("Trap timeout: clearing queue\n");
+ 792   3                  for (i = 0; i <= snmp_trap_msg_index; i++) {
+ 793   4                      snmp_trap_msg_queue[i] = 0;
+C51 COMPILER V9.60.0.0   MSG_OUT                                                           11/23/2026 11:00:04 PAGE 14  
+
+ 794   4                  }
+ 795   3                  snmp_trap_msg_index = -1;
+ 796   3                  snmp_trap_test_time = 0;
+ 797   3              }
+ 798   2              return;
+ 799   2          }
+ 800   1      
+ 801   1          for (i = 0; i <= snmp_trap_msg_index; i++) {
+ 802   2              switch (snmp_trap_msg_queue[i]) {
+ 803   3                  case SNMP_TRAP_TYPE_COLDSTART:
+ 804   3                      trap_msg.outvb.head = NULL;
+ 805   3                      trap_msg.outvb.tail = NULL;
+ 806   3                      trap_msg.outvb.count = 0;
+ 807   3                      snmp_send_trap(SNMP_GENTRAP_COLDSTART, NULL, 0);
+ 808   3                      syslog_add_new_buf_entry(SYSLOG_MSG_SYSTEM_STARTED, 0);
+ 809   3                      break;
+ 810   3                  case SNMP_TRAP_TYPE_LINKDOWN:
+ 811   3                      snmp_trap_linkChange(SNMP_GENTRAP_LINKDOWN);
+ 812   3                      break;
+ 813   3                  case SNMP_TRAP_TYPE_LINKUP:
+ 814   3                      snmp_trap_linkChange(SNMP_GENTRAP_LINKUP);
+ 815   3                      break;
+ 816   3                  case SNMP_TRAP_TYPE_BATT_LOW:
+ 817   3                      snmp_battery_low_trap();
+ 818   3                      break;
+ 819   3                  case SNMP_TRAP_TYPE_AC_STATUS:
+ 820   3                      snmp_ac_status_trap(current_ac_status);
+ 821   3                      break;
+ 822   3              }
+ 823   2              snmp_trap_msg_queue[i] = 0;
+ 824   2          }
+ 825   1      
+ 826   1          snmp_trap_msg_index = -1;
+ 827   1      }
+ 828          
+ 829          /*
+ 830           * Function: snmp_add_trap
+ 831           * -----------------------
+ 832           * Adds a trap type to the trap message queue.
+ 833           * Prevents duplicate traps by checking existing entries.
+ 834           * Returns if queue is full or trap already queued.
+ 835           */
+ 836          void snmp_add_trap(u8_t trap_type){
+ 837   1          u8_t i;
+ 838   1      
+ 839   1          if( -1==snmp_trap_msg_index ){
+ 840   2              snmp_trap_msg_index = 0;
+ 841   2          }
+ 842   1      
+ 843   1          for(i=0; i<=snmp_trap_msg_index; i++)
+ 844   1          {
+ 845   2              if( snmp_trap_msg_queue[i]==trap_type )
+ 846   2              {
+ 847   3                  return;
+ 848   3              }
+ 849   2          }
+ 850   1          
+ 851   1          
+ 852   1          if( (SNMP_TRAP_TYPE_MAXIMAL-1)==snmp_trap_msg_index )
+ 853   1          {
+ 854   2              return; /* no more space to add */
+ 855   2          }
+C51 COMPILER V9.60.0.0   MSG_OUT                                                           11/23/2026 11:00:04 PAGE 15  
+
+ 856   1          else
+ 857   1          {
+ 858   2              snmp_trap_msg_index++;
+ 859   2          }
+ 860   1      
+ 861   1          snmp_trap_msg_queue[snmp_trap_msg_index] = trap_type;
+ 862   1      }
+ 863          
+ 864          /**
+ 865           * Sets enable switch for this trap destination.
+ 866           * @param dst_idx index in 0 .. SNMP_TRAP_DESTINATIONS-1
+ 867           * @param enable switch if 0 destination is disabled >0 enabled.
+ 868           */
+ 869          /*
+ 870           * Function: snmp_trap_dst_enable
+ 871           * ------------------------------
+ 872           * Enables or disables SNMP trap destination.
+ 873           * Sets enable flag for specified trap destination index.
+ 874           */
+ 875          void
+ 876          snmp_trap_dst_enable(u8_t dst_idx, u8_t enable)
+ 877          {
+ 878   1        if (dst_idx < SNMP_TRAP_DESTINATIONS)
+ 879   1        {
+ 880   2          trap_dst[dst_idx].enable = enable;
+ 881   2        }
+ 882   1      }
+ 883          
+ 884          #if 1 /* Only Link-down/up trap */
+ 885          /*
+ 886           * Function: snmp_authfail_trap
+ 887           * ----------------------------
+ 888           * Sends authentication failure trap if enabled.
+ 889           * Called when SNMP community string validation fails.
+ 890           * Uses generic trap type AUTHFAIL.
+ 891           */
+ 892          void
+ 893          snmp_authfail_trap(void)
+ 894          {
+ 895   1        u8_t enable;
+ 896   1        snmp_get_snmpenableauthentraps(&enable);
+ 897   1        if (enable == 1)
+ 898   1        {
+ 899   2          trap_msg.outvb.head = NULL;
+ 900   2          trap_msg.outvb.tail = NULL;
+ 901   2          trap_msg.outvb.count = 0;
+ 902   2          snmp_send_trap(SNMP_GENTRAP_AUTHFAIL, NULL, 0);
+ 903   2        }
+ 904   1      }
+ 905          #endif
+ 906          
+ 907          
+ 908          /**
+ 909           * Sets IPv4 address for this trap destination.
+ 910           * @param dst_idx index in 0 .. SNMP_TRAP_DESTINATIONS-1
+ 911           * @param dst IPv4 address in host order.
+ 912           */
+ 913          /*
+ 914           * Function: snmp_trap_dst_ip_set
+ 915           * ------------------------------
+ 916           * Sets trap destination IP address for specified index.
+ 917           * Copies IP address from input into trap destination array.
+C51 COMPILER V9.60.0.0   MSG_OUT                                                           11/23/2026 11:00:04 PAGE 16  
+
+ 918           */
+ 919          void
+ 920          snmp_trap_dst_ip_set(u8_t dst_idx, u8_t *dst)
+ 921          {
+ 922   1        if (dst_idx < SNMP_TRAP_DESTINATIONS)
+ 923   1        {
+ 924   2          IPADDR_COPY(trap_dst[dst_idx].dip.addr, dst);
+ 925   2          //trap_dst[dst_idx].dip.addr = htonl(dst->addr);
+ 926   2        }
+ 927   1      }
+ 928          
+ 929          /**
+ 930           * Gets IPv4 address for this trap destination.
+ 931           * @param dst_idx index in 0 .. SNMP_TRAP_DESTINATIONS-1
+ 932           * @param dst IPv4 address in host order.
+ 933           */
+ 934          /*
+ 935           * Function: snmp_trap_dst_ip_get
+ 936           * ------------------------------
+ 937           * Gets trap destination IP address for specified index.
+ 938           * Copies IP address from trap destination array to output.
+ 939           */
+ 940          void
+ 941          snmp_trap_dst_ip_get(u8_t dst_idx, u8_t *dst)
+ 942          {
+ 943   1        if ( (dst_idx < SNMP_TRAP_DESTINATIONS)  && dst )
+ 944   1        {
+ 945   2          IPADDR_COPY(dst, trap_dst[dst_idx].dip.addr);
+ 946   2          //trap_dst[dst_idx].dip.addr = htonl(dst->addr);
+ 947   2        }
+ 948   1      }
+ 949          
+ 950          
+ 951          
+ 952          /**
+ 953           * Sends an generic or enterprise specific trap message.
+ 954           *
+ 955           * @param generic_trap is the trap code
+ 956           * @param eoid points to enterprise object identifier
+ 957           * @param specific_trap used for enterprise traps when generic_trap == 6
+ 958           * @return ERR_OK when success, ERR_MEM if we're out of memory
+ 959           *
+ 960           * @note the caller is responsible for filling in outvb in the trap_msg
+ 961           * @note the use of the enterpise identifier field
+ 962           * is per RFC1215.
+ 963           * Use .iso.org.dod.internet.mgmt.mib-2.snmp for generic traps
+ 964           * and .iso.org.dod.internet.private.enterprises.yourenterprise
+ 965           * (sysObjectID) for specific traps.
+ 966           */
+ 967          /*
+ 968           * Function: snmp_send_trap
+ 969           * ------------------------
+ 970           * Sends SNMP trap to all enabled destinations.
+ 971           * Performs two-pass encoding and sends via UDP.
+ 972           * Supports both generic and enterprise-specific traps.
+ 973           */
+ 974          err_t
+ 975          snmp_send_trap(s8_t generic_trap, struct snmp_obj_id *eoid, s32_t specific_trap)
+ 976          {
+ 977   1        struct snmp_trap_dst *td;
+ 978   1        int32  socketId;
+ 979   1        u8_t *p;
+C51 COMPILER V9.60.0.0   MSG_OUT                                                           11/23/2026 11:00:04 PAGE 17  
+
+ 980   1        u16_t i,tot_len;
+ 981   1        u16_t ofs;
+ 982   1      
+ 983   1        DBG_SNMP_PRINTF(("[%s][%d]\n", __FILE__, (uint16)__LINE__));
+ 984   1      
+ 985   1        for (i=0, td = &trap_dst[0]; i<SNMP_TRAP_DESTINATIONS; i++, td++)
+ 986   1        {
+ 987   2          if ((td->enable != 0) && (td->dip.addr[0] != 0) && (td->dip.addr[1] != 0) &&\
+ 988   2          (td->dip.addr[2] != 0) && (td->dip.addr[3] != 0))
+ 989   2          {
+ 990   3            /* network order trap destination */
+ 991   3          IPADDR_COPY(trap_msg.dip.addr, td->dip.addr);
+ 992   3            IPADDR_COPY(trap_msg.sip_raw, this_ip);
+ 993   3            trap_msg.gen_trap = generic_trap;
+ 994   3            trap_msg.spc_trap = specific_trap;
+ 995   3            if (generic_trap == SNMP_GENTRAP_ENTERPRISESPC)
+ 996   3            {
+ 997   4              /* enterprise-Specific trap */
+ 998   4              trap_msg.enterprise = eoid;
+ 999   4      
+1000   4              
+1001   4            }
+1002   3            else
+1003   3            {
+1004   4              /* generic (MIB-II) trap */
+1005   4              snmp_get_sysobjid_ptr(&trap_msg.enterprise);
+1006   4            }
+1007   3            snmp_get_sysuptime(&trap_msg.ts);
+1008   3      
+1009   3            /* pass 0, calculate length fields */
+1010   3            tot_len = snmp_varbind_list_sum(&trap_msg.outvb);
+1011   3            tot_len = snmp_trap_header_sum(&trap_msg, tot_len);
+1012   3      
+1013   3            p = malloc_tx_buf(1518UL);
+1014   3      
+1015   3            /* pass 1, encode packet ino the pbuf(s) */
+1016   3            ofs = snmp_trap_header_enc(&trap_msg, p);
+1017   3            snmp_varbind_list_enc(&trap_msg.outvb, p, ofs);
+1018   3            
+1019   3            /** connect to the TRAP destination */
+1020   3          socketId = lwps_socket(LWPS_L3TYPE_IP, LWPS_L4TYPE_UDP, snmpHandler);
+1021   3          if (socketId < 0)
+1022   3          {
+1023   4            OSAL_PRINTF("SNMP Connect Error! alloc socket failed!\n");
+1024   4            lwps_close(socketId);
+1025   4            return ERR_CONN;
+1026   4          }
+1027   3          if (LWPS_OK != lwps_sendto(socketId, p, tot_len, trap_msg.dip, SNMP_TRAP_PORT))
+1028   3          {
+1029   4            OSAL_PRINTF("SNMP Send Error! alloc socket failed!\n");
+1030   4            lwps_close(socketId);
+1031   4            return ERR_CONN;
+1032   4          }
+1033   3          /*if (LWPS_OK != lwps_sendto(socketId, p, tot_len, trap_msg.dip, SNMP_TRAP_PORT))
+1034   3          {
+1035   3            OSAL_PRINTF("SNMP Send Error! alloc socket failed!\n");
+1036   3            lwps_close(socketId);
+1037   3            return ERR_CONN;
+1038   3          }*/
+1039   3            lwps_close(socketId);
+1040   3          
+1041   3      
+C51 COMPILER V9.60.0.0   MSG_OUT                                                           11/23/2026 11:00:04 PAGE 18  
+
+1042   3          }
+1043   2        }
+1044   1        return ERR_OK;
+1045   1      }
+1046          
+1047          /*
+1048           * Function: snmp_coldstart_trap
+1049           * -----------------------------
+1050           * Triggers coldstart trap and enables trap flag.
+1051           * Called during system initialization after boot.
+1052           */
+1053          void
+1054          snmp_coldstart_trap(void)
+1055          {
+1056   1        enable_trap_flag = 1;
+1057   1        snmp_add_trap(SNMP_TRAP_TYPE_COLDSTART);
+1058   1      }
+1059          
+1060          /**
+1061           * Sums trap header field lengths from tail to head and
+1062           * returns trap_header_lengths for second encoding pass.
+1063           *
+1064           * @param vb_len varbind-list length
+1065           * @param thl points to returned header lengths
+1066           * @return the required lenght for encoding the trap header
+1067           */
+1068          /*
+1069           * Function: snmp_trap_header_sum
+1070           * ------------------------------
+1071           * Calculates total length for SNMP trap header.
+1072           * Sums enterprise OID, agent address, generic/specific traps, timestamp.
+1073           * Stores lengths in trap header structure for encoding.
+1074           */
+1075          static u16_t
+1076          snmp_trap_header_sum(struct snmp_msg_trap *m_trap, u16_t vb_len)
+1077          {
+1078   1        u16_t tot_len;
+1079   1        struct snmp_trap_header_lengths *thl;
+1080   1      
+1081   1        thl = &m_trap->thl;
+1082   1        tot_len = vb_len;
+1083   1      
+1084   1        snmp_asn1_enc_u32t_cnt(m_trap->ts, &thl->tslen);
+1085   1        snmp_asn1_enc_length_cnt(thl->tslen, &thl->tslenlen);
+1086   1        tot_len += 1 + thl->tslen + thl->tslenlen;
+1087   1      
+1088   1        snmp_asn1_enc_s32t_cnt(m_trap->spc_trap, &thl->strplen);
+1089   1        snmp_asn1_enc_length_cnt(thl->strplen, &thl->strplenlen);
+1090   1        tot_len += 1 + thl->strplen + thl->strplenlen;
+1091   1      
+1092   1        snmp_asn1_enc_s32t_cnt(m_trap->gen_trap, &thl->gtrplen);
+1093   1        snmp_asn1_enc_length_cnt(thl->gtrplen, &thl->gtrplenlen);
+1094   1        tot_len += 1 + thl->gtrplen + thl->gtrplenlen;
+1095   1      
+1096   1        thl->aaddrlen = 4;
+1097   1        snmp_asn1_enc_length_cnt(thl->aaddrlen, &thl->aaddrlenlen);
+1098   1        tot_len += 1 + thl->aaddrlen + thl->aaddrlenlen;
+1099   1      
+1100   1        snmp_asn1_enc_oid_cnt(m_trap->enterprise->len, &m_trap->enterprise->id[0], &thl->eidlen);
+1101   1        snmp_asn1_enc_length_cnt(thl->eidlen, &thl->eidlenlen);
+1102   1        tot_len += 1 + thl->eidlen + thl->eidlenlen;
+1103   1      
+C51 COMPILER V9.60.0.0   MSG_OUT                                                           11/23/2026 11:00:04 PAGE 19  
+
+1104   1        thl->pdulen = tot_len;
+1105   1        snmp_asn1_enc_length_cnt(thl->pdulen, &thl->pdulenlen);
+1106   1        tot_len += 1 + thl->pdulenlen;
+1107   1      
+1108   1        //thl->comlen = sizeof(snmp_publiccommunity) - 1;
+1109   1        thl->comlen = strlen(snmp_write_community);
+1110   1        snmp_asn1_enc_length_cnt(thl->comlen, &thl->comlenlen);
+1111   1        tot_len += 1 + thl->comlenlen + thl->comlen;
+1112   1      
+1113   1        snmp_asn1_enc_s32t_cnt(snmp_version, &thl->verlen);
+1114   1        snmp_asn1_enc_length_cnt(thl->verlen, &thl->verlenlen);
+1115   1        tot_len += 1 + thl->verlen + thl->verlenlen;
+1116   1      
+1117   1        thl->seqlen = tot_len;
+1118   1        snmp_asn1_enc_length_cnt(thl->seqlen, &thl->seqlenlen);
+1119   1        tot_len += 1 + thl->seqlenlen;
+1120   1      
+1121   1        return tot_len;
+1122   1      }
+1123          
+1124          /**
+1125           * Encodes trap header from head to tail.
+1126           */
+1127          /*
+1128           * Function: snmp_trap_header_enc
+1129           * ------------------------------
+1130           * Encodes SNMP trap header into buffer from head to tail.
+1131           * Writes version, community, PDU type, enterprise OID, agent IP.
+1132           * Writes generic/specific trap codes and timestamp.
+1133           */
+1134          static u16_t
+1135          snmp_trap_header_enc(struct snmp_msg_trap *m_trap, u8_t *p)
+1136          {
+1137   1        u16_t ofs;
+1138   1      
+1139   1        ofs = 0;
+1140   1        snmp_asn1_enc_type(p, ofs, (SNMP_ASN1_UNIV | SNMP_ASN1_CONSTR | SNMP_ASN1_SEQ));
+1141   1        ofs += 1;
+1142   1        snmp_asn1_enc_length(p, ofs, m_trap->thl.seqlen);
+1143   1        ofs += m_trap->thl.seqlenlen;
+1144   1      
+1145   1        snmp_asn1_enc_type(p, ofs, (SNMP_ASN1_UNIV | SNMP_ASN1_PRIMIT | SNMP_ASN1_INTEG));
+1146   1        ofs += 1;
+1147   1        snmp_asn1_enc_length(p, ofs, m_trap->thl.verlen);
+1148   1        ofs += m_trap->thl.verlenlen;
+1149   1        snmp_asn1_enc_s32t(p, ofs, m_trap->thl.verlen, snmp_version);
+1150   1        ofs += m_trap->thl.verlen;
+1151   1      
+1152   1        snmp_asn1_enc_type(p, ofs, (SNMP_ASN1_UNIV | SNMP_ASN1_PRIMIT | SNMP_ASN1_OC_STR));
+1153   1        ofs += 1;
+1154   1        snmp_asn1_enc_length(p, ofs, m_trap->thl.comlen);
+1155   1        ofs += m_trap->thl.comlenlen;
+1156   1        snmp_asn1_enc_raw(p, ofs, m_trap->thl.comlen, (u8_t *)&snmp_write_community[0]);
+1157   1        ofs += m_trap->thl.comlen;
+1158   1      
+1159   1        snmp_asn1_enc_type(p, ofs, (SNMP_ASN1_CONTXT | SNMP_ASN1_CONSTR | SNMP_ASN1_PDU_TRAP));
+1160   1        ofs += 1;
+1161   1        snmp_asn1_enc_length(p, ofs, m_trap->thl.pdulen);
+1162   1        ofs += m_trap->thl.pdulenlen;
+1163   1      
+1164   1        snmp_asn1_enc_type(p, ofs, (SNMP_ASN1_UNIV | SNMP_ASN1_PRIMIT | SNMP_ASN1_OBJ_ID));
+1165   1        ofs += 1;
+C51 COMPILER V9.60.0.0   MSG_OUT                                                           11/23/2026 11:00:04 PAGE 20  
+
+1166   1        snmp_asn1_enc_length(p, ofs, m_trap->thl.eidlen);
+1167   1        ofs += m_trap->thl.eidlenlen;
+1168   1        snmp_asn1_enc_oid(p, ofs, m_trap->enterprise->len, &m_trap->enterprise->id[0]);
+1169   1        ofs += m_trap->thl.eidlen;
+1170   1      
+1171   1        snmp_asn1_enc_type(p, ofs, (SNMP_ASN1_APPLIC | SNMP_ASN1_PRIMIT | SNMP_ASN1_IPADDR));
+1172   1        ofs += 1;
+1173   1        snmp_asn1_enc_length(p, ofs, m_trap->thl.aaddrlen);
+1174   1        ofs += m_trap->thl.aaddrlenlen;
+1175   1        snmp_asn1_enc_raw(p, ofs, m_trap->thl.aaddrlen, &m_trap->sip_raw[0]);
+1176   1        ofs += m_trap->thl.aaddrlen;
+1177   1      
+1178   1        snmp_asn1_enc_type(p, ofs, (SNMP_ASN1_UNIV | SNMP_ASN1_PRIMIT | SNMP_ASN1_INTEG));
+1179   1        ofs += 1;
+1180   1        snmp_asn1_enc_length(p, ofs, m_trap->thl.gtrplen);
+1181   1        ofs += m_trap->thl.gtrplenlen;
+1182   1        snmp_asn1_enc_u32t(p, ofs, m_trap->thl.gtrplen, m_trap->gen_trap);
+1183   1        ofs += m_trap->thl.gtrplen;
+1184   1      
+1185   1        snmp_asn1_enc_type(p, ofs, (SNMP_ASN1_UNIV | SNMP_ASN1_PRIMIT | SNMP_ASN1_INTEG));
+1186   1        ofs += 1;
+1187   1        snmp_asn1_enc_length(p, ofs, m_trap->thl.strplen);
+1188   1        ofs += m_trap->thl.strplenlen;
+1189   1        snmp_asn1_enc_u32t(p, ofs, m_trap->thl.strplen, m_trap->spc_trap);
+1190   1        ofs += m_trap->thl.strplen;
+1191   1      
+1192   1        snmp_asn1_enc_type(p, ofs, (SNMP_ASN1_APPLIC | SNMP_ASN1_PRIMIT | SNMP_ASN1_TIMETICKS));
+1193   1        ofs += 1;
+1194   1        snmp_asn1_enc_length(p, ofs, m_trap->thl.tslen);
+1195   1        ofs += m_trap->thl.tslenlen;
+1196   1        snmp_asn1_enc_u32t(p, ofs, m_trap->thl.tslen, m_trap->ts);
+1197   1        ofs += m_trap->thl.tslen;
+1198   1      
+1199   1        return ofs;
+1200   1      }
+1201          
+1202          #endif /* end of LWPS_SNMP_TRAP_ENABLE */
+1203          
+1204          /*
+1205           * Function: snmp_linkChange_cb
+1206           * ----------------------------
+1207           * Callback for link state changes detected by switch.
+1208           * Updates portPoe and portLan global variables for ports 3 and 4.
+1209           * Queues link down/up traps and updates link change time.
+1210           */
+1211          void
+1212          snmp_linkChange_cb(portmask_type pm)
+1213          {
+1214   1        u8_t i;
+1215   1        snmp_new_linkdown_pm = pm ^ (snmp_keep_pm | pm);
+1216   1        snmp_new_linkup_pm = (snmp_keep_pm | pm) - snmp_keep_pm;
+1217   1      
+1218   1        /* Update portPoe for port 3 (index 2) */
+1219   1        if (snmp_new_linkdown_pm & (1UL << 2)) {
+1220   2          portPoe = 0; /* Port 3 is down */
+1221   2        } else if (snmp_new_linkup_pm & (1UL << 2)) {
+1222   2          portPoe = 1; /* Port 3 is up */
+1223   2        }
+1224   1      
+1225   1        /* Update portLan for port 4 (index 3) */
+1226   1        if (snmp_new_linkdown_pm & (1UL << 3)) {
+1227   2          portLan = 0; /* Port 4 is down */
+C51 COMPILER V9.60.0.0   MSG_OUT                                                           11/23/2026 11:00:04 PAGE 21  
+
+1228   2        } else if (snmp_new_linkup_pm & (1UL << 3)) {
+1229   2          portLan = 1; /* Port 4 is up */
+1230   2        }
+1231   1      
+1232   1        if (snmp_new_linkdown_pm)
+1233   1        {
+1234   2      #if LWPS_SNMP_TRAP_ENABLE
+1235   2          snmp_add_trap(SNMP_TRAP_TYPE_LINKDOWN);
+1236   2      #endif
+1237   2          for (i = 0; i < INTERFACE_NUMBER; i++) {
+1238   3            if (snmp_new_linkdown_pm & (1UL << i)) {
+1239   4              snmp_get_sysuptime(&(linkChangeTime[i]));
+1240   4            }
+1241   3          }
+1242   2        }
+1243   1      
+1244   1        if (snmp_new_linkup_pm)
+1245   1        {
+1246   2      #if LWPS_SNMP_TRAP_ENABLE
+1247   2          snmp_add_trap(SNMP_TRAP_TYPE_LINKUP);
+1248   2          
+1249   2      #endif
+1250   2          for (i = 0; i < INTERFACE_NUMBER; i++) {
+1251   3            if (snmp_new_linkup_pm & (1UL << i)) {
+1252   4              snmp_get_sysuptime(&(linkChangeTime[i]));
+1253   4            }
+1254   3          }
+1255   2        }
+1256   1        snmp_keep_pm = pm;
+1257   1        
+1258   1      }
+1259          
+1260          #endif /* LWIP_SNMP */
+1261          
+1262          /*
+1263           * Function: extract_a_value
+1264           * -------------------------
+1265           * Extracts AC status value from JSON string.
+1266           * Searches for "A": pattern and returns integer value.
+1267           * Returns -1 if key not found or value invalid.
+1268           */
+1269          u8_t extract_a_value(const char *json_str) {
+1270   1          u8_t value = 0;
+1271   1          const char *key = "\"A\":";
+1272   1          char *key_pos = strstr(json_str, key);
+1273   1          if (key_pos == NULL) {
+1274   2              return -1; // Key not found
+1275   2          }
+1276   1      
+1277   1          key_pos += strlen(key);
+1278   1          while (*key_pos == ' ' || *key_pos == '\t') {
+1279   2              key_pos++;
+1280   2          }
+1281   1      
+1282   1          if (*key_pos >= '0' && *key_pos <= '9') {
+1283   2              char buffer[3] = {0}; // Buffer to store the number
+1284   2              int i = 0;
+1285   2              // Copy digits until a non-digit is encountered
+1286   2              while (*key_pos >= '0' && *key_pos <= '9' && i < sizeof(buffer) - 1) {
+1287   3                  buffer[i++] = *key_pos++;
+1288   3              }
+1289   2              buffer[i] = '\0'; // Null-terminate the string
+C51 COMPILER V9.60.0.0   MSG_OUT                                                           11/23/2026 11:00:04 PAGE 22  
+
+1290   2              value = atoi(buffer);
+1291   2      
+1292   2          } else {
+1293   2              return -1; // Invalid value
+1294   2          }
+1295   1      
+1296   1          return value;
+1297   1      }
+1298          #if LWPS_SNMP_TRAP_ENABLE
+1299          
+1300          /**
+1301           * Triggers a battery low trap with minimal memory usage, sending a string "Battery Low -25%".
+1302           * Uses local variables for OID and varbind to avoid global memory allocation.
+1303           */
+1304          /**
+1305           * Triggers a battery low trap with minimal memory usage, sending the current battery percentage as an int
+             -eger.
+1306           * Uses local variables for OID and varbind to avoid global memory allocation.
+1307           */
+1308          /*
+1309           * Function: snmp_battery_low_trap
+1310           * -------------------------------
+1311           * Sends battery low enterprise-specific trap.
+1312           * Extracts battery percentage from JSON and sends as integer.
+1313           * Uses local varbind with OID .1.3.6.1.4.1.63663.1.12.
+1314           */
+1315          void snmp_battery_low_trap()
+1316          {
+1317   1          /* Local OID for battery status (1.3.6.1.4.1.63663.1.12) */
+1318   1          s32_t batt_oid[] = {1, 3, 6, 1, 4, 1, 63663, 1, 12};
+1319   1          u8_t batt_oid_len = sizeof(batt_oid) / sizeof(s32_t);
+1320   1          
+1321   1          /* Local varbind structure */
+1322   1          struct snmp_varbind vb;
+1323   1          struct snmp_varbind_root vb_root;
+1324   1          
+1325   1          /* Local value buffer for the battery percentage */
+1326   1         s32_t value = extract_c_value(Get_Response); /* Get current battery percentage */
+1327   1          
+1328   1          /* Validate extracted value */
+1329   1          if (value < 0 || value > 100) {
+1330   2              // Invalid battery percentage, skip sending trap
+1331   2              return;
+1332   2          }
+1333   1          
+1334   1          /* Initialize varbind root */
+1335   1          vb_root.head = NULL;
+1336   1          vb_root.tail = NULL;
+1337   1          vb_root.count = 0;
+1338   1          
+1339   1          /* Initialize varbind */
+1340   1          memset(&vb, 0, sizeof(struct snmp_varbind));
+1341   1          vb.next = NULL;
+1342   1          vb.prev = NULL;
+1343   1          
+1344   1          /* Set up OID for the varbind */
+1345   1          vb.ident_len = batt_oid_len;
+1346   1          vb.ident = batt_oid; /* Use local OID array directly */
+1347   1          
+1348   1          /* Set up value (integer as SNMP INTEGER) */
+1349   1          vb.value_type = (SNMP_ASN1_UNIV | SNMP_ASN1_PRIMIT | SNMP_ASN1_INTEG);
+1350   1          vb.value_len = sizeof(s32_t);
+C51 COMPILER V9.60.0.0   MSG_OUT                                                           11/23/2026 11:00:04 PAGE 23  
+
+1351   1          vb.value = &value; /* Use local integer variable */
+1352   1          
+1353   1          /* Add varbind to the root */
+1354   1          snmp_varbind_tail_add(&vb_root, &vb);
+1355   1          
+1356   1          /* Set up trap message */
+1357   1          trap_msg.outvb = vb_root;
+1358   1          
+1359   1          /* Send enterprise-specific trap */
+1360   1          snmp_send_trap(SNMP_GENTRAP_ENTERPRISESPC, NULL, SNMP_TRAP_TYPE_AC_STATUS - SNMP_TRAP_TYPE_ADD);
+1361   1          
+1362   1          
+1363   1          /* Clean up */
+1364   1          snmp_varbind_list_free(&trap_msg.outvb);
+1365   1          RESET_VB_BUFS();
+1366   1      }
+1367          
+1368          /*
+1369           * Function: snmp_ac_status_trap
+1370           * -----------------------------
+1371           * Sends AC status enterprise-specific trap.
+1372           * Extracts AC status from JSON and sends as integer.
+1373           * Uses local varbind with OID .1.3.6.1.4.1.63663.1.13.
+1374           */
+1375          void snmp_ac_status_trap(uint8 ac_status)
+1376          {
+1377   1          /* Local OID for AC status (1.3.6.1.4.1.63663.1.13) */
+1378   1          s32_t batt_oid[] = {1, 3, 6, 1, 4, 1, 63663, 1, 13};
+1379   1          u8_t batt_oid_len = sizeof(batt_oid) / sizeof(s32_t);
+1380   1          
+1381   1          /* Local varbind structure */
+1382   1          struct snmp_varbind vb;
+1383   1          struct snmp_varbind_root vb_root;
+1384   1          
+1385   1          /* Local value buffer for the ac status */
+1386   1         s32_t value = (s32_t *)ac_status; /* Get current ac status */
+1387   1          
+1388   1          /* Validate extracted value */
+1389   1          if (value < 0 || value > 1) {
+1390   2              // Invalid ac value, skip sending trap
+1391   2              return;
+1392   2          }
+1393   1          
+1394   1          /* Initialize varbind root */
+1395   1          vb_root.head = NULL;
+1396   1          vb_root.tail = NULL;
+1397   1          vb_root.count = 0;
+1398   1          
+1399   1          /* Initialize varbind */
+1400   1          memset(&vb, 0, sizeof(struct snmp_varbind));
+1401   1          vb.next = NULL;
+1402   1          vb.prev = NULL;
+1403   1          
+1404   1          /* Set up OID for the varbind */
+1405   1          vb.ident_len = batt_oid_len;
+1406   1          vb.ident = batt_oid; /* Use local OID array directly */
+1407   1          
+1408   1          /* Set up value (integer as SNMP INTEGER) */
+1409   1          vb.value_type = (SNMP_ASN1_UNIV | SNMP_ASN1_PRIMIT | SNMP_ASN1_INTEG);
+1410   1          vb.value_len = sizeof(s32_t);
+1411   1          vb.value = &value; /* Use local integer variable */
+1412   1          
+C51 COMPILER V9.60.0.0   MSG_OUT                                                           11/23/2026 11:00:04 PAGE 24  
+
+1413   1          /* Add varbind to the root */
+1414   1          snmp_varbind_tail_add(&vb_root, &vb);
+1415   1          
+1416   1          /* Set up trap message */
+1417   1          trap_msg.outvb = vb_root;
+1418   1          
+1419   1          /* Send enterprise-specific trap */
+1420   1          snmp_send_trap(SNMP_GENTRAP_ENTERPRISESPC, NULL, SNMP_TRAP_TYPE_BATT_LOW - SNMP_TRAP_TYPE_ADD);
+1421   1          
+1422   1          
+1423   1          /* Clean up */
+1424   1          snmp_varbind_list_free(&trap_msg.outvb);
+1425   1          RESET_VB_BUFS();
+1426   1      }
+1427          
+1428          #endif /* LWPS_SNMP_TRAP_ENABLE */
+
+
+MODULE INFORMATION:   STATIC OVERLAYABLE
+   CODE SIZE        =  11028    ----
+   CONSTANT SIZE    =    225    ----
+   XDATA SIZE       =    242     353
+   PDATA SIZE       =   ----    ----
+   DATA SIZE        =   ----    ----
+   IDATA SIZE       =   ----    ----
+   BIT SIZE         =   ----    ----
+   EDATA SIZE       =   ----    ----
+   HDATA SIZE       =   ----    ----
+   XDATA CONST SIZE =   ----    ----
+   FAR CONST SIZE   =    225    ----
+END OF MODULE INFORMATION.
+
+
+C51 COMPILATION COMPLETE.  1 WARNING(S),  0 ERROR(S)

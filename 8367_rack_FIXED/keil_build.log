@@ -1,0 +1,252 @@
+Build target 'Target 1'
+compiling SPIFlashDrv.c...
+assembling .\objects\SPIFlashDrv.src...
+compiling SPIFLashDrv_wrapper.c...
+compiling utilies_flash.c...
+..\src\utilies_flash.c(124): warning C209: '_str_to_mac': too few actual parameters
+compiling init.c...
+..\src\init.c(65): warning C231: 'netmask': redefinition
+..\src\init.c(253): warning C280: 'j': unreferenced local variable
+..\src\init.c(1078): warning C294: unreachable code
+compiling isr.c...
+compiling main.c...
+..\src\main.c(14): warning C231: 'netmask': redefinition
+compiling user_events.c...
+compiling salloop.c...
+compiling salmac.c...
+..\src\sal\salmac.c(106): warning C259: 'parameter 1': different enumeration types
+..\src\sal\salmac.c(644): warning C259: 'parameter 1': different enumeration types
+..\src\sal\salmac.c(662): warning C259: 'parameter 1': different enumeration types
+compiling saltrunk.c...
+compiling salport.c...
+compiling saleee.c...
+compiling salsys.c...
+..\..\common\include\snmp/mib/mib.h(9): warning C322: unknown identifier
+..\..\common\include\snmp/mib/mib.h(16): warning C322: unknown identifier
+..\..\common\include\snmp/mib/mib.h(23): warning C322: unknown identifier
+..\..\common\include\snmp/mib/mib.h(30): warning C322: unknown identifier
+..\..\common\include\snmp/mib/mib.h(37): warning C322: unknown identifier
+compiling salfwd.c...
+compiling salqos.c...
+..\src\sal\salqos.c(622): warning C182: pointer to different objects
+..\src\sal\salqos.c(626): warning C182: pointer to different objects
+..\src\sal\salqos.c(159): warning C294: unreachable code
+..\src\sal\salqos.c(223): warning C294: unreachable code
+..\src\sal\salqos.c(256): warning C294: unreachable code
+compiling salvlan.c...
+compiling salflash.c...
+..\src\sal\salflash.c(1785): warning C182: pointer to different objects
+..\src\sal\salflash.c(4590): warning C280: 'length': unreferenced local variable
+compiling salgreeneth.c...
+compiling saligmp.c...
+..\src\sal\saligmp.c(343): warning C182: pointer to different objects
+..\src\sal\saligmp.c(406): warning C182: pointer to different objects
+compiling salstp.c...
+compiling salsnmp.c...
+..\src\sal\salsnmp.c(188): warning C206: 'snmp_inc_system_info': missing function-prototype
+compiling salsyslog.c...
+compiling dhcpc.c...
+..\..\common\src\app\dhcpc\dhcpc.c(344): warning C259: 'parameter 1': different enumeration types
+compiling httpd.c...
+compiling html_api.c...
+compiling html_unauth.c...
+compiling web_cfg.c...
+compiling web_ip.c...
+compiling web_mac.c...
+compiling web_port.c...
+compiling web_sntp.c...
+compiling web_sys.c...
+compiling web_trunk.c...
+compiling web_user.c...
+compiling web_vlan.c...
+compiling web_snmpsec.c...
+compiling web_syslogbuf.c...
+..\src\web\web_syslogbuf.c(747): warning C280: 'tempData': unreferenced local variable
+compiling web_syslogsec.c...
+compiling mib2.c...
+..\..\common\include\snmp/mib_glue.h(165): warning C322: unknown identifier
+..\..\common\src\app\snmp\mib2.c(1448): warning C280: 'adminEnable': unreferenced local variable
+compiling msg_in.c...
+..\..\common\src\app\snmp\msg_in.c(124): warning C182: pointer to different objects
+..\..\common\src\app\snmp\msg_in.c(1204): warning C182: pointer to different objects
+..\..\common\src\app\snmp\msg_in.c(1153): warning C280: 'i': unreferenced local variable
+..\..\common\src\app\snmp\msg_in.c(1153): warning C280: 'j': unreferenced local variable
+..\..\common\src\app\snmp\msg_in.c(2887): warning C182: pointer to different objects
+..\..\common\src\app\snmp\msg_in.c(2960): warning C182: pointer to different objects
+..\..\common\src\app\snmp\msg_in.c(3014): warning C280: 'vb': unreferenced local variable
+compiling msg_out.c...
+..\..\common\src\app\snmp\msg_out.c(668): warning C182: pointer to different objects
+compiling syslog.c...
+linking...
+*** WARNING L48: IGNORED RECURSIVE CALL
+    CALLED:  __SPI_FLASH_DRV_INIT/SPIFLASHDRV
+    CALLER:  __SPI_FLASH_DRV_ENTRY/SPIFLASHDRV
+
+*** WARNING L16: UNCALLED SEGMENT, IGNORED FOR OVERLAY PROCESS
+    NAME:    ?FC?GLOBAL_VARIABLE
+
+*** WARNING L57: UNCALLED FUNCTION, IGNORED FOR OVERLAY PROCESS
+    NAME:    UDP_RESET_DATAGRAMS_DELIVERED/UDP
+
+*** WARNING L57: UNCALLED FUNCTION, IGNORED FOR OVERLAY PROCESS
+    NAME:    UDP_RESET_DATAGRAMS_NO_APP/UDP
+
+*** WARNING L57: UNCALLED FUNCTION, IGNORED FOR OVERLAY PROCESS
+    NAME:    UDP_RESET_DATAGRAMS_FAILED_OTHER/UDP
+
+*** WARNING L57: UNCALLED FUNCTION, IGNORED FOR OVERLAY PROCESS
+    NAME:    UDP_RESET_DATAGRAMS_SENT/UDP
+
+*** WARNING L57: UNCALLED FUNCTION, IGNORED FOR OVERLAY PROCESS
+    NAME:    LWPS_ARP_REQUEST/LWPS_API
+
+*** WARNING L57: UNCALLED FUNCTION, IGNORED FOR OVERLAY PROCESS
+    NAME:    _SAL_PPORTMASK_ADDALL/SALPORTMASK
+
+*** WARNING L57: UNCALLED FUNCTION, IGNORED FOR OVERLAY PROCESS
+    NAME:    _SAL_FLASH_CFG_SET/SALFLASH
+
+*** WARNING L57: UNCALLED FUNCTION, IGNORED FOR OVERLAY PROCESS
+    NAME:    _SAL_FLASH_CFGSIZE_GET/SALFLASH
+
+*** WARNING L57: UNCALLED FUNCTION, IGNORED FOR OVERLAY PROCESS
+    NAME:    _SAL_FLASH_CFGADDR_GET/SALFLASH
+
+*** WARNING L57: UNCALLED FUNCTION, IGNORED FOR OVERLAY PROCESS
+    NAME:    _SAL_FLASH_CFGVALIDITY_GET/SALFLASH
+
+*** WARNING L57: UNCALLED FUNCTION, IGNORED FOR OVERLAY PROCESS
+    NAME:    _SAL_FLASH_SERIAL_NUMBER_SET/SALFLASH
+
+*** WARNING L57: UNCALLED FUNCTION, IGNORED FOR OVERLAY PROCESS
+    NAME:    _SAL_FLASH_SERIAL_NUMBER_GET/SALFLASH
+
+*** WARNING L57: UNCALLED FUNCTION, IGNORED FOR OVERLAY PROCESS
+    NAME:    _SAL_FLASH_VLAN_ID_SET/SALFLASH
+
+*** WARNING L16: UNCALLED SEGMENT, IGNORED FOR OVERLAY PROCESS
+    NAME:    _IGMP_DELETE_GROUPMEMBER_BYTRUNK/IGMP_GROUP_DB
+
+*** WARNING L57: UNCALLED FUNCTION, IGNORED FOR OVERLAY PROCESS
+    NAME:    _RTL8367C_SETASICRLDPTXPORTMASK/RTL8367C_ASICDRV_RLDP
+
+*** WARNING L16: UNCALLED SEGMENT, IGNORED FOR OVERLAY PROCESS
+    NAME:    ?FC?SALQOS
+
+*** WARNING L16: UNCALLED SEGMENT, IGNORED FOR OVERLAY PROCESS
+    NAME:    ?CO?PORT
+
+*** WARNING L57: UNCALLED FUNCTION, IGNORED FOR OVERLAY PROCESS
+    NAME:    _SAL_QOS_DSCPPRIREMAP_GET/SALQOS
+
+*** WARNING L57: UNCALLED FUNCTION, IGNORED FOR OVERLAY PROCESS
+    NAME:    _SAL_SYS_DEV_TYPE_SET/SALSYS
+
+*** WARNING L57: UNCALLED FUNCTION, IGNORED FOR OVERLAY PROCESS
+    NAME:    _SAL_SYS_RDONLY_COMMUNITY_GET/SALSYS
+
+*** WARNING L57: UNCALLED FUNCTION, IGNORED FOR OVERLAY PROCESS
+    NAME:    _SAL_SYS_RDWR_COMMUNITY_GET/SALSYS
+
+*** WARNING L57: UNCALLED FUNCTION, IGNORED FOR OVERLAY PROCESS
+    NAME:    _SAL_SYS_SYSLOG_STATE_GET/SALSYS
+
+*** WARNING L57: UNCALLED FUNCTION, IGNORED FOR OVERLAY PROCESS
+    NAME:    _SAL_SYS_SYSLOG_HOSTIP_GET/SALSYS
+
+*** WARNING L57: UNCALLED FUNCTION, IGNORED FOR OVERLAY PROCESS
+    NAME:    _SAL_SYS_SYSLOG_HOSTUDPPORT_GET/SALSYS
+
+*** WARNING L57: UNCALLED FUNCTION, IGNORED FOR OVERLAY PROCESS
+    NAME:    _SAL_SYS_SYSLOG_HEADIDX_GET/SALSYS
+
+*** WARNING L57: UNCALLED FUNCTION, IGNORED FOR OVERLAY PROCESS
+    NAME:    _SAL_SYS_SYSLOG_TAILIDX_GET/SALSYS
+
+*** WARNING L57: UNCALLED FUNCTION, IGNORED FOR OVERLAY PROCESS
+    NAME:    _SAL_SYS_CHIPVERSION_GET/SALSYS
+
+*** WARNING L57: UNCALLED FUNCTION, IGNORED FOR OVERLAY PROCESS
+    NAME:    _LOADER_START_MODE_GET/RUNTIME_LOADER_MSG
+
+*** WARNING L57: UNCALLED FUNCTION, IGNORED FOR OVERLAY PROCESS
+    NAME:    _SAL_GPIO_INIT/SALGPIO
+
+*** WARNING L57: UNCALLED FUNCTION, IGNORED FOR OVERLAY PROCESS
+    NAME:    _SAL_GPIO_DIR_SET/SALGPIO
+
+*** WARNING L57: UNCALLED FUNCTION, IGNORED FOR OVERLAY PROCESS
+    NAME:    _SAL_GPIO_OUTPUT_SET/SALGPIO
+
+*** WARNING L57: UNCALLED FUNCTION, IGNORED FOR OVERLAY PROCESS
+    NAME:    _RTL8367C_SETASICIPMULTICASTVLANLEAKY/RTL8367C_ASICDRV_IGMP
+
+*** WARNING L57: UNCALLED FUNCTION, IGNORED FOR OVERLAY PROCESS
+    NAME:    _RTL8367C_SETASICIGMPVLANLEAKY/RTL8367C_ASICDRV_IGMP
+
+*** WARNING L57: UNCALLED FUNCTION, IGNORED FOR OVERLAY PROCESS
+    NAME:    _RTL8367C_GETASICGREENETHERNET/RTL8367C_ASICDRV_GREEN
+
+*** WARNING L57: UNCALLED FUNCTION, IGNORED FOR OVERLAY PROCESS
+    NAME:    _RTL8367C_GETASICPOWERSAVING/RTL8367C_ASICDRV_GREEN
+
+*** WARNING L57: UNCALLED FUNCTION, IGNORED FOR OVERLAY PROCESS
+    NAME:    _SNMP_INSERT_DOT3COLLTABLE_TREE/ETHERNETLIKE
+
+*** WARNING L57: UNCALLED FUNCTION, IGNORED FOR OVERLAY PROCESS
+    NAME:    SNMP_INC_DOT3HCSTATSTABLE/ETHERNETLIKE
+
+*** WARNING L16: UNCALLED SEGMENT, IGNORED FOR OVERLAY PROCESS
+    NAME:    _GET_SYSLOG_SEV_FRM_CONTENT_ID/WEB_SYSLOGBUF
+
+*** WARNING L57: UNCALLED FUNCTION, IGNORED FOR OVERLAY PROCESS
+    NAME:    _COPY_ALARM_DATA/WEB_SYSLOGBUF
+
+*** WARNING L57: UNCALLED FUNCTION, IGNORED FOR OVERLAY PROCESS
+    NAME:    _SAL_SNMP_COMMUNITY_GET/SALSNMP
+
+*** WARNING L57: UNCALLED FUNCTION, IGNORED FOR OVERLAY PROCESS
+    NAME:    _SAL_SNMP_STATE_GET/SALSNMP
+
+*** WARNING L57: UNCALLED FUNCTION, IGNORED FOR OVERLAY PROCESS
+    NAME:    _SAL_SYSLOG_STATE_GET/SALSYSLOG
+
+*** WARNING L57: UNCALLED FUNCTION, IGNORED FOR OVERLAY PROCESS
+    NAME:    _SYSLOG_HEAD_IDX_GET/SYSLOG
+
+*** WARNING L57: UNCALLED FUNCTION, IGNORED FOR OVERLAY PROCESS
+    NAME:    SYSLOG_INIT/SYSLOG
+
+*** WARNING L57: UNCALLED FUNCTION, IGNORED FOR OVERLAY PROCESS
+    NAME:    _SNMP_PRINT_NODE_INFO/MIB2
+
+*** WARNING L57: UNCALLED FUNCTION, IGNORED FOR OVERLAY PROCESS
+    NAME:    SNMP_INC_SYSLIST/MIB2
+
+*** WARNING L57: UNCALLED FUNCTION, IGNORED FOR OVERLAY PROCESS
+    NAME:    GETCHAR_NB/GETCHAR_NB
+
+*** WARNING L25: DATA TYPES DIFFERENT
+    SYMBOL:  snmp_inc_system_info
+    MODULE:  .\objects\salsnmp.obj (SALSNMP)
+   DEFINED:  .\objects\mib2.obj (MIB2)
+
+*** WARNING L25: DATA TYPES DIFFERENT
+    SYMBOL:  _sal_snmp_community_set
+    MODULE:  .\objects\web_snmpsec.obj (WEB_SNMPSEC)
+   DEFINED:  .\objects\salsnmp.obj (SALSNMP)
+
+*** WARNING L25: DATA TYPES DIFFERENT
+    SYMBOL:  aclAllPortMask
+    MODULE:  .\driver_protocol_8G.LIB (RLPP)
+   DEFINED:  .\objects\rtk_switch.obj (RTK_SWITCH)
+
+Program Size: data=83.1 xdata=49100 const=118042 code=417814
+creating hex file from ".\objects\image"...
+User command #1: ..\tools\gen_image.exe r objects\image.hex images\final.bin
+ images\final.bin = 700352 (0x000AAFC0) (683.94 KB)
+MaxBankNum = 16
+ TotalBank = 14
+ iROM Size = 12288 (12.00 KB)
+".\objects\image" - 0 Error(s), 87 Warning(s).
+Build Time Elapsed:  00:00:18

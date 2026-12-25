@@ -1,0 +1,159 @@
+C51 COMPILER V9.60.0.0   RTL8367C_ASICDRV_PORTISOLATION                                    11/23/2026 10:59:44 PAGE 1   
+
+
+C51 COMPILER V9.60.0.0, COMPILATION OF MODULE RTL8367C_ASICDRV_PORTISOLATION
+OBJECT MODULE PLACED IN .\objects\rtl8367c_asicdrv_portIsolation.obj
+COMPILER INVOKED BY: D:\Keil_v5\C51\BIN\C51.EXE ..\src\asicdrv\rtl8367c_asicdrv_portIsolation.c LARGE OMF2 OPTIMIZE(8,SI
+                    -ZE) BROWSE INTVECTOR(0X1000) INCDIR(.\include;..\include;..\include\asicdrv;..\include\rtk_api;..\..\common\include;..\.
+                    -.\common\sal;..\..\common\include\sal;.\include\local;..\..\common\include\rtk_proto\rrcpv3;..\src\web) DEFINE(EMBEDDED_
+                    -SUPPORT,RTK_API_LWPS,SAL_REPLACE,LWS_A_SET,EEE_ENABLE,FLASH_MODE_DUAL,DW8051_CLK_208,FLASH_2M,RTL8367C,INTERNAL_PRIORITY
+                    -,COMPATIBLE_82l,LWS_8G,SCAN_LED_MODE) VARBANKING DEBUG PRINT(.\objects\rtl8367c_asicdrv_portIsolation.lst) TABS(2) OBJEC
+                    -T(.\objects\rtl8367c_asicdrv_portIsolation.obj)
+
+line level    source
+
+   1          /*
+   2           * Copyright (C) 2013 Realtek Semiconductor Corp.
+   3           * All Rights Reserved.
+   4           *
+   5           * This program is the proprietary software of Realtek Semiconductor
+   6           * Corporation and/or its licensors, and only be used, duplicated,
+   7           * modified or distributed under the authorized license from Realtek.
+   8           *
+   9           * ANY USE OF THE SOFTWARE OTHER THAN AS AUTHORIZED UNDER
+  10           * THIS LICENSE OR COPYRIGHT LAW IS PROHIBITED.
+  11           *
+  12           * $Revision: 76306 $
+  13           * $Date: 2017-03-08 15:13:58 +0800 (?Ÿæ?ä¸? 08 ä¸‰æ? 2017) $
+  14           *
+  15           * Purpose : RTL8367C switch high-level API for RTL8367C
+  16           * Feature : Port isolation related functions
+  17           *
+  18           */
+  19          
+  20          #include <rtl8367c_asicdrv_portIsolation.h>
+  21          /* Function Name:
+  22           *      rtl8367c_setAsicPortIsolationPermittedPortmask
+  23           * Description:
+  24           *      Set permitted port isolation portmask
+  25           * Input:
+  26           *      port            - Physical port number (0~10)
+  27           *      permitPortmask  - port mask
+  28           * Output:
+  29           *      None
+  30           * Return:
+  31           *      RT_ERR_OK           - Success
+  32           *      RT_ERR_SMI          - SMI access error
+  33           *      RT_ERR_PORT_ID      - Invalid port number
+  34           *      RT_ERR_PORT_MASK    - Invalid portmask
+  35           * Note:
+  36           *      None
+  37           */
+  38          ret_t rtl8367c_setAsicPortIsolationPermittedPortmask(uint32 port, uint32 permitPortmask)
+  39          {
+  40   1          if(port >= RTL8367C_PORTNO)
+  41   1              return RT_ERR_PORT_ID;
+  42   1      
+  43   1          if( permitPortmask > RTL8367C_PORTMASK)
+  44   1              return RT_ERR_PORT_MASK;
+  45   1      
+  46   1          return rtl8367c_setAsicReg(RTL8367C_PORT_ISOLATION_PORT_MASK_REG(port), permitPortmask);
+  47   1      }
+  48          /* Function Name:
+  49           *      rtl8367c_getAsicPortIsolationPermittedPortmask
+  50           * Description:
+C51 COMPILER V9.60.0.0   RTL8367C_ASICDRV_PORTISOLATION                                    11/23/2026 10:59:44 PAGE 2   
+
+  51           *      Get permitted port isolation portmask
+  52           * Input:
+  53           *      port                - Physical port number (0~10)
+  54           *      pPermitPortmask     - port mask
+  55           * Output:
+  56           *      None
+  57           * Return:
+  58           *      RT_ERR_OK           - Success
+  59           *      RT_ERR_SMI          - SMI access error
+  60           *      RT_ERR_PORT_ID      - Invalid port number
+  61           * Note:
+  62           *      None
+  63           */
+  64          ret_t rtl8367c_getAsicPortIsolationPermittedPortmask(uint32 port, uint32 *pPermitPortmask)
+  65          {
+  66   1          if(port >= RTL8367C_PORTNO)
+  67   1              return RT_ERR_PORT_ID;
+  68   1      
+  69   1          return rtl8367c_getAsicReg(RTL8367C_PORT_ISOLATION_PORT_MASK_REG(port), pPermitPortmask);
+  70   1      }
+  71          #if 0//NOT used
+              /* Function Name:
+               *      rtl8367c_setAsicPortIsolationEfid
+               * Description:
+               *      Set port isolation EFID
+               * Input:
+               *      port    - Physical port number (0~10)
+               *      efid    - EFID (0~7)
+               * Output:
+               *      None
+               * Return:
+               *      RT_ERR_OK           - Success
+               *      RT_ERR_SMI          - SMI access error
+               *      RT_ERR_PORT_ID      - Invalid port number
+               *      RT_ERR_OUT_OF_RANGE - Input parameter out of range
+               * Note:
+               *      EFID is used in individual learning in filtering database
+               */
+              ret_t rtl8367c_setAsicPortIsolationEfid(uint32 port, uint32 efid)
+              {
+                  if(port >= RTL8367C_PORTNO)
+                      return RT_ERR_PORT_ID;
+              
+                  if( efid > RTL8367C_EFIDMAX)
+                      return RT_ERR_OUT_OF_RANGE;
+              
+                  return rtl8367c_setAsicRegBits(RTL8367C_PORT_EFID_REG(port), RTL8367C_PORT_EFID_MASK(port), efid);
+              }
+              /* Function Name:
+               *      rtl8367c_getAsicPortIsolationEfid
+               * Description:
+               *      Get port isolation EFID
+               * Input:
+               *      port    - Physical port number (0~10)
+               *      pEfid   - EFID (0~7)
+               * Output:
+               *      None
+               * Return:
+               *      RT_ERR_OK           - Success
+               *      RT_ERR_SMI          - SMI access error
+               *      RT_ERR_PORT_ID      - Invalid port number
+               * Note:
+C51 COMPILER V9.60.0.0   RTL8367C_ASICDRV_PORTISOLATION                                    11/23/2026 10:59:44 PAGE 3   
+
+               *      None
+               */
+              ret_t rtl8367c_getAsicPortIsolationEfid(uint32 port, uint32 *pEfid)
+              {
+                  if(port >= RTL8367C_PORTNO)
+                      return RT_ERR_PORT_ID;
+              
+                  return rtl8367c_getAsicRegBits(RTL8367C_PORT_EFID_REG(port), RTL8367C_PORT_EFID_MASK(port), pEfid);
+              }
+              #endif
+ 123          
+
+
+MODULE INFORMATION:   STATIC OVERLAYABLE
+   CODE SIZE        =    170    ----
+   CONSTANT SIZE    =   ----    ----
+   XDATA SIZE       =   ----      15
+   PDATA SIZE       =   ----    ----
+   DATA SIZE        =   ----    ----
+   IDATA SIZE       =   ----    ----
+   BIT SIZE         =   ----    ----
+   EDATA SIZE       =   ----    ----
+   HDATA SIZE       =   ----    ----
+   XDATA CONST SIZE =   ----    ----
+   FAR CONST SIZE   =   ----    ----
+END OF MODULE INFORMATION.
+
+
+C51 COMPILATION COMPLETE.  0 WARNING(S),  0 ERROR(S)

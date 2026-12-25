@@ -1,0 +1,296 @@
+C51 COMPILER V9.60.0.0   RTL8367C_ASICDRV_GPIO                                             11/23/2026 10:59:50 PAGE 1   
+
+
+C51 COMPILER V9.60.0.0, COMPILATION OF MODULE RTL8367C_ASICDRV_GPIO
+OBJECT MODULE PLACED IN .\objects\rtl8367c_asicdrv_gpio.obj
+COMPILER INVOKED BY: D:\Keil_v5\C51\BIN\C51.EXE ..\src\asicdrv\rtl8367c_asicdrv_gpio.c LARGE OMF2 OPTIMIZE(8,SIZE) BROWS
+                    -E INTVECTOR(0X1000) INCDIR(.\include;..\include;..\include\asicdrv;..\include\rtk_api;..\..\common\include;..\..\common\
+                    -sal;..\..\common\include\sal;.\include\local;..\..\common\include\rtk_proto\rrcpv3;..\src\web) DEFINE(EMBEDDED_SUPPORT,R
+                    -TK_API_LWPS,SAL_REPLACE,LWS_A_SET,EEE_ENABLE,FLASH_MODE_DUAL,DW8051_CLK_208,FLASH_2M,RTL8367C,INTERNAL_PRIORITY,COMPATIB
+                    -LE_82l,LWS_8G,SCAN_LED_MODE) VARBANKING DEBUG PRINT(.\objects\rtl8367c_asicdrv_gpio.lst) TABS(2) OBJECT(.\objects\rtl836
+                    -7c_asicdrv_gpio.obj)
+
+line level    source
+
+   1          /*
+   2           * Copyright (C) 2013 Realtek Semiconductor Corp.
+   3           * All Rights Reserved.
+   4           *
+   5           * This program is the proprietary software of Realtek Semiconductor
+   6           * Corporation and/or its licensors, and only be used, duplicated,
+   7           * modified or distributed under the authorized license from Realtek.
+   8           *
+   9           * ANY USE OF THE SOFTWARE OTHER THAN AS AUTHORIZED UNDER
+  10           * THIS LICENSE OR COPYRIGHT LAW IS PROHIBITED.
+  11           *
+  12           * $Revision: 48904 $
+  13           * $Date: 2014-06-26 14:50:52 +0800 (?Ÿæ??? 26 ?­æ? 2014) $
+  14           *
+  15           * Purpose : RTL8367C switch high-level API for RTL8367C
+  16           * Feature : Green ethernet related functions
+  17           *
+  18           */
+  19          #include <rtl8367c_asicdrv_gpio.h>
+  20          /* Function Name:
+  21           *      rtl8367c_getAsicGpioInput
+  22           * Description:
+  23           *      Get gpio input
+  24           * Input:
+  25           *      gpioPin     - GPIO pin number
+  26           *      pInput      - GPIO input
+  27           * Output:
+  28           *      None
+  29           * Return:
+  30           *      RT_ERR_OK         - Success
+  31           *      RT_ERR_SMI        - SMI access error
+  32           *      RT_ERR_OUT_OF_RANGE   - input out of range.
+  33           * Note:
+  34           *      None
+  35           */
+  36          ret_t rtl8367c_getAsicGpioInput(uint32 gpioPin, uint32* pGpioInput)
+  37          {
+  38   1        if(gpioPin >= RTL8367C_GPIOPINNO)
+  39   1          return RT_ERR_OUT_OF_RANGE;
+  40   1      
+  41   1          return rtl8367c_getAsicRegBit(RTL8367C_REG_GPIO_67C_I_X0 + (gpioPin / 16), (gpioPin % 16), pGpioInput)
+             -;
+  42   1      }
+  43          /* Function Name:
+  44           *      rtl8367c_setAsicGpioOutput
+  45           * Description:
+  46           *      Set gpio output
+  47           * Input:
+  48           *      gpioPin     - GPIO pin number
+  49           *      gpioOutput    - GPIO output
+C51 COMPILER V9.60.0.0   RTL8367C_ASICDRV_GPIO                                             11/23/2026 10:59:50 PAGE 2   
+
+  50           * Output:
+  51           *      None
+  52           * Return:
+  53           *      RT_ERR_OK         - Success
+  54           *      RT_ERR_SMI        - SMI access error
+  55           *      RT_ERR_OUT_OF_RANGE   - input out of range.
+  56           * Note:
+  57           *      None
+  58           */
+  59          ret_t rtl8367c_setAsicGpioOutput(uint32 gpioPin, uint32 gpioOutput)
+  60          {
+  61   1        if(gpioPin >= RTL8367C_GPIOPINNO)
+  62   1          return RT_ERR_OUT_OF_RANGE;
+  63   1      
+  64   1          return rtl8367c_setAsicRegBit(RTL8367C_REG_GPIO_67C_O_X0 + (gpioPin / 16), (gpioPin % 16), gpioOutput)
+             -;
+  65   1      }
+  66          #if 0
+              /* Function Name:
+               *      rtl8367c_getAsicGpioOutput
+               * Description:
+               *      Get gpio output
+               * Input:
+               *      gpioPin     - GPIO pin number
+               *      pGpioOutput   - GPIO output
+               * Output:
+               *      None
+               * Return:
+               *      RT_ERR_OK         - Success
+               *      RT_ERR_SMI        - SMI access error
+               *      RT_ERR_OUT_OF_RANGE   - input out of range.
+               * Note:
+               *      None
+               */
+              ret_t rtl8367c_getAsicGpioOutput(uint32 gpioPin, uint32* pGpioOutput)
+              {
+                if(gpioPin >= RTL8367C_GPIOPINNO)
+                  return RT_ERR_OUT_OF_RANGE;
+              
+                  return rtl8367c_getAsicRegBit(RTL8367C_REG_GPIO_67C_O_X0 + (gpioPin / 16), (gpioPin % 16), pGpioOutput
+             -);
+              }
+              #endif
+  91          /* Function Name:
+  92           *      rtl8367c_setAsicGpioEn
+  93           * Description:
+  94           *      Set gpio control
+  95           * Input:
+  96           *      gpioPin     - GPIO pin number
+  97           *      gpioEn      - GPIO enabled
+  98           * Output:
+  99           *      None
+ 100           * Return:
+ 101           *      RT_ERR_OK         - Success
+ 102           *      RT_ERR_SMI        - SMI access error
+ 103           *      RT_ERR_OUT_OF_RANGE   - input out of range.
+ 104           * Note:
+ 105           *      None
+ 106           */
+ 107          ret_t rtl8367c_setAsicGpioEn(uint32 gpioPin, uint32 gpioEn)
+ 108          {
+ 109   1        if(gpioPin >= RTL8367C_GPIOPINNO)
+C51 COMPILER V9.60.0.0   RTL8367C_ASICDRV_GPIO                                             11/23/2026 10:59:50 PAGE 3   
+
+ 110   1          return RT_ERR_OUT_OF_RANGE;
+ 111   1      
+ 112   1          return rtl8367c_setAsicRegBit(RTL8367C_REG_GPIO_MODE_67C_X0 + (gpioPin / 16), (gpioPin % 16), gpioEn);
+ 113   1      }
+ 114          #if 0
+              /* Function Name:
+               *      rtl8367c_getAsicGpioEn
+               * Description:
+               *      Get gpio output
+               * Input:
+               *      gpioPin     - GPIO pin number
+               *      pGpioEn     - GPIO enabled
+               * Output:
+               *      None
+               * Return:
+               *      RT_ERR_OK         - Success
+               *      RT_ERR_SMI        - SMI access error
+               *      RT_ERR_OUT_OF_RANGE   - input out of range.
+               * Note:
+               *      None
+               */
+              ret_t rtl8367c_getAsicGpioEn(uint32 gpioPin, uint32* pGpioEn)
+              {
+                if(gpioPin >= RTL8367C_GPIOPINNO)
+                  return RT_ERR_OUT_OF_RANGE;
+              
+                  return rtl8367c_getAsicRegBit(RTL8367C_REG_GPIO_MODE_67C_X0 + (gpioPin / 16), (gpioPin % 16), pGpioEn)
+             -;
+              }
+              #endif
+ 139          /* Function Name:
+ 140           *      rtl8367c_setAsicGpioMode
+ 141           * Description:
+ 142           *      Set gpio control
+ 143           * Input:
+ 144           *      gpioPin     - GPIO pin number
+ 145           *      mode      - 0: Input, 1:Output
+ 146           * Output:
+ 147           *      None
+ 148           * Return:
+ 149           *      RT_ERR_OK         - Success
+ 150           *      RT_ERR_SMI        - SMI access error
+ 151           *      RT_ERR_OUT_OF_RANGE   - input out of range.
+ 152           * Note:
+ 153           *      None
+ 154           */
+ 155          ret_t rtl8367c_setAsicGpioMode(uint32 gpioPin, uint32 mode)
+ 156          {
+ 157   1          if(gpioPin >= RTL8367C_GPIOPINNO)
+ 158   1          return RT_ERR_OUT_OF_RANGE;
+ 159   1      
+ 160   1          if(mode > 1)
+ 161   1              return RT_ERR_INPUT;
+ 162   1      
+ 163   1          return rtl8367c_setAsicRegBit(RTL8367C_REG_GPIO_67C_OE_X0 + (gpioPin / 16), (gpioPin % 16), mode);
+ 164   1      }
+ 165          #if 0
+              /* Function Name:
+               *      rtl8367c_getAsicGpioMode
+               * Description:
+               *      Get gpio output
+               * Input:
+C51 COMPILER V9.60.0.0   RTL8367C_ASICDRV_GPIO                                             11/23/2026 10:59:50 PAGE 4   
+
+               *      gpioPin     - GPIO pin number
+               *      pMode     - 0: Input, 1:Output
+               * Output:
+               *      None
+               * Return:
+               *      RT_ERR_OK         - Success
+               *      RT_ERR_SMI        - SMI access error
+               *      RT_ERR_OUT_OF_RANGE   - input out of range.
+               * Note:
+               *      None
+               */
+              ret_t rtl8367c_getAsicGpioMode(uint32 gpioPin, uint32 *pMode)
+              {
+                  if(gpioPin >= RTL8367C_GPIOPINNO)
+                  return RT_ERR_OUT_OF_RANGE;
+              
+                  if(pMode == NULL)
+                      return RT_ERR_NULL_POINTER;
+              
+                  return rtl8367c_getAsicRegBit(RTL8367C_REG_GPIO_67C_OE_X0 + (gpioPin / 16), (gpioPin % 16), pMode);
+              }
+              /* Function Name:
+               *      rtl8367c_setAsicGpioAclEnClear
+               * Description:
+               *      Set gpio control
+               * Input:
+               *      gpioPin     - GPIO pin number
+               * Output:
+               *      None
+               * Return:
+               *      RT_ERR_OK         - Success
+               *      RT_ERR_SMI        - SMI access error
+               *      RT_ERR_OUT_OF_RANGE   - input out of range.
+               * Note:
+               *      None
+               */
+              ret_t rtl8367c_setAsicGpioAclEnClear(uint32 gpioPin)
+              {
+                  ret_t retVal;
+              
+                if(gpioPin > RTL8367C_ACLGPIOPINNO)
+                  return RT_ERR_OUT_OF_RANGE;
+              
+                  /* Enable */
+                  if((retVal = rtl8367c_setAsicRegBit(RTL8367C_REG_EN_GPIO, gpioPin, 1)) != RT_ERR_OK)
+                      return retVal;
+              
+                  /* ACL clear */
+                  if((retVal = rtl8367c_setAsicRegBit(RTL8367C_REG_ACL_GPIO, gpioPin, 1)) != RT_ERR_OK)
+                      return retVal;
+              
+                  /* Control by asic */
+                  if((retVal = rtl8367c_setAsicRegBit(RTL8367C_REG_SEL_GPIO, gpioPin, 0)) != RT_ERR_OK)
+                      return retVal;
+              
+                  return RT_ERR_OK;
+              }
+              
+              /* Function Name:
+               *      rtl8367c_getAsicGpioAclEnClear
+               * Description:
+               *      Get gpio output
+C51 COMPILER V9.60.0.0   RTL8367C_ASICDRV_GPIO                                             11/23/2026 10:59:50 PAGE 5   
+
+               * Input:
+               *      gpioPin     - GPIO pin number
+               *      pGpioEn     - GPIO enabled
+               * Output:
+               *      None
+               * Return:
+               *      RT_ERR_OK         - Success
+               *      RT_ERR_SMI        - SMI access error
+               *      RT_ERR_OUT_OF_RANGE   - input out of range.
+               * Note:
+               *      None
+               */
+              ret_t rtl8367c_getAsicGpioAclEnClear(uint32 gpioPin, uint32* pGpioEn)
+              {
+                if(gpioPin > RTL8367C_ACLGPIOPINNO)
+                  return RT_ERR_OUT_OF_RANGE;
+              
+                  return rtl8367c_getAsicRegBit(RTL8367C_REG_ACL_GPIO, gpioPin, pGpioEn);
+              }
+              #endif
+
+
+MODULE INFORMATION:   STATIC OVERLAYABLE
+   CODE SIZE        =    469    ----
+   CONSTANT SIZE    =   ----    ----
+   XDATA SIZE       =   ----      31
+   PDATA SIZE       =   ----    ----
+   DATA SIZE        =   ----    ----
+   IDATA SIZE       =   ----    ----
+   BIT SIZE         =   ----    ----
+   EDATA SIZE       =   ----    ----
+   HDATA SIZE       =   ----    ----
+   XDATA CONST SIZE =   ----    ----
+   FAR CONST SIZE   =   ----    ----
+END OF MODULE INFORMATION.
+
+
+C51 COMPILATION COMPLETE.  0 WARNING(S),  0 ERROR(S)

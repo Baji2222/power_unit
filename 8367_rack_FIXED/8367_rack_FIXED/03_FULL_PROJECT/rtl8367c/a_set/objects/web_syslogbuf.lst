@@ -1,0 +1,1527 @@
+C51 COMPILER V9.60.0.0   WEB_SYSLOGBUF                                                     11/24/2026 11:32:01 PAGE 1   
+
+
+C51 COMPILER V9.60.0.0, COMPILATION OF MODULE WEB_SYSLOGBUF
+OBJECT MODULE PLACED IN .\objects\web_syslogbuf.obj
+COMPILER INVOKED BY: D:\Keil_v5\C51\BIN\C51.EXE ..\src\web\web_syslogbuf.c LARGE OMF2 OPTIMIZE(8,SIZE) BROWSE INTVECTOR(
+                    -0X1000) INCDIR(.\include;..\include;..\include\asicdrv;..\include\rtk_api;..\..\common\include;..\..\common\sal;..\..\co
+                    -mmon\include\sal;.\include\local;..\..\common\include\rtk_proto\rrcpv3;..\src\web) DEFINE(EMBEDDED_SUPPORT,RTK_API_LWPS,
+                    -SAL_REPLACE,LWS_A_SET,EEE_ENABLE,FLASH_MODE_DUAL,DW8051_CLK_208,FLASH_2M,RTL8367C,INTERNAL_PRIORITY,COMPATIBLE_82l,LWS_8
+                    -G,SCAN_LED_MODE) VARBANKING DEBUG PRINT(.\objects\web_syslogbuf.lst) TABS(2) OBJECT(.\objects\web_syslogbuf.obj)
+
+line level    source
+
+   1          #pragma STRING (far)
+   2          /*
+   3           * Copyright(c) Realtek Semiconductor Corporation, 2009
+   4           * All rights reserved.
+   5           *
+   6           * $Revision$
+   7           * $Date$
+   8           *
+   9           * Purpose : The handler of HTTP request to IP function
+  10           *
+  11           * Feature : Response the request related to IP function
+  12           *
+  13           */
+  14          
+  15          /*
+  16           * Include Files
+  17           */
+  18          #include <string.h>
+  19          #include <stdio.h>
+  20          
+  21          #include <salutil.h>
+  22          #include <salsys.h>
+  23          #include <salflash.h>
+  24          #include <flash_config.h>
+  25          #include <syslog/syslog.h>
+  26          #include <syslog/syslogdefs.h>
+  27          #include <sal/salsyslog.h>
+  28          
+  29          #include <web/web_api.h>
+  30          #include "web_ip.h"
+  31          #include "web_util.h"   
+  32          #include <lib/lib_time.h>
+  33          #if 1
+  34          /*
+  35           * Symbol Definition
+  36           */
+  37          extern volatile uint32 data current_time;
+  38          /*
+  39           * Data Declaration
+  40           */
+  41          
+  42          /*
+  43           * Function Declaration
+  44           */
+  45          
+  46          /*
+  47           * Function: int_to_str_syslog_severity
+  48           * ------------------------------------
+  49           * Converts syslog severity numeric value to display string.
+  50           * Maps severity codes (Emergency, Alert, Error, etc.) to readable text.
+  51           * Prints formatted table cell with severity name.
+C51 COMPILER V9.60.0.0   WEB_SYSLOGBUF                                                     11/24/2026 11:32:01 PAGE 2   
+
+  52           * Used for syslog buffer display formatting.
+  53           */
+  54          static void int_to_str_syslog_severity(uint8 severity, struct http_request_s *pReq)
+  55          {
+  56   1        switch(severity)
+  57   1        {
+  58   2          case SYSLOG_SEV_EMERG:
+  59   2             WEB_PRINTF(pReq, "    <td width=\"15\">%s</td>\n", "Emergency");
+  60   2            break;
+  61   2          case SYSLOG_SEV_ALERT:
+  62   2            WEB_PRINTF(pReq, "    <td width=\"15\">%s</td>\n", "Alert");
+  63   2            break;
+  64   2          case SYSLOG_SEV_ERR:
+  65   2            WEB_PRINTF(pReq, "    <td width=\"15\">%s</td>\n", "Error");
+  66   2            break;
+  67   2          case SYSLOG_SEV_CRIT:
+  68   2            WEB_PRINTF(pReq, "    <td width=\"15\">%s</td>\n", "Critical");
+  69   2            break;
+  70   2          case SYSLOG_SEV_WARNING:
+  71   2            WEB_PRINTF(pReq, "    <td width=\"15\">%s</td>\n", "Warning");
+  72   2            break;
+  73   2          case SYSLOG_SEV_NOTICE:
+  74   2            WEB_PRINTF(pReq, "    <td width=\"15\">%s</td>\n", "Notice");
+  75   2            break;
+  76   2          case SYSLOG_SEV_INFO:
+  77   2            WEB_PRINTF(pReq, "    <td width=\"15\">%s</td>\n", "Info");
+  78   2            break;
+  79   2          case SYSLOG_SEV_DEBUG:
+  80   2            WEB_PRINTF(pReq, "    <td width=\"15\">%s</td>\n", "Debug");
+  81   2            break;
+  82   2          default:
+  83   2            break;
+  84   2        }
+  85   1        return;
+  86   1      }
+  87          
+  88          /*
+  89           * Function: get_syslogbufsec
+  90           * --------------------------
+  91           * Displays syslog buffer contents in a formatted table.
+  92           * Shows log ID, timestamp, severity, and message content.
+  93           * Reads buffer entries from flash and converts timestamps.
+  94           * Provides option to clear syslog messages.
+  95           */
+  96          int32 get_syslogbufsec(struct http_request_s *pReq)
+  97          {
+  98   1        sal_enable_t  syslogStatus = 0;
+  99   1        uint16 headIndex = 0;
+ 100   1        uint16 tailIndex = 0;
+ 101   1        sal_flash_syslog_buf_entry_t sysLogBufEntry;
+ 102   1        uint16 logId = 1;
+ 103   1        struct tm ts;
+ 104   1        uint32 timestamp;
+ 105   1        char timeStr[30]={""};
+ 106   1      
+ 107   1      //  syslog_head_idx_get(&headIndex);  
+ 108   1      //  syslog_head_idx_get(&tailIndex);
+ 109   1        sal_syslog_buf_head_idx_get(&headIndex);
+ 110   1        sal_syslog_buf_tail_idx_get(&tailIndex);
+ 111   1      
+ 112   1          WEB_BEGIN(pReq);
+ 113   1      
+C51 COMPILER V9.60.0.0   WEB_SYSLOGBUF                                                     11/24/2026 11:32:01 PAGE 3   
+
+ 114   1          WEB_STATUS(pReq, HTTP_STATUS_OK);
+ 115   1        WEB_HEADER(pReq, "Content-Type: text/html");
+ 116   1      
+ 117   1        WEB_PRINTF(pReq, "<html>\n");
+ 118   1          WEB_PRINTF(pReq, "\n");
+ 119   1        WEB_PRINTF(pReq, "<head>\n");
+ 120   1        WEB_PRINTF(pReq, "<title>Syslog Buffer</title>\n");
+ 121   1        WEB_PRINTF(pReq, "<link rel=\"stylesheet\" type=\"text/css\" href=\"/style.css\">\n");
+ 122   1        WEB_PRINTF(pReq, "</head>\n");
+ 123   1        WEB_PRINTF(pReq, "\n");
+ 124   1        WEB_PRINTF(pReq, "<body>\n");
+ 125   1        WEB_PRINTF(pReq, "<center>\n");
+ 126   1        WEB_PRINTF(pReq, "\n");
+ 127   1        WEB_PRINTF(pReq, "<fieldset>\n");
+ 128   1        WEB_PRINTF(pReq, "<legend>System Logs</legend>\n");
+ 129   1          WEB_PRINTF(pReq, "<form method=\"post\" name=\"syslogbufsec\" action=\"/syslogbuf.cgi?page=syslogbufse
+             -c\">\n");
+ 130   1      
+ 131   1        if(headIndex == tailIndex)
+ 132   1        {
+ 133   2          WEB_PRINTF(pReq, "<legend>No Syslog message to show..</legend>\n");
+ 134   2        }
+ 135   1        else
+ 136   1        {
+ 137   2          WEB_PRINTF(pReq, "<table border=\"1\">\n");
+ 138   2      
+ 139   2          WEB_PRINTF(pReq, "  <tr>\n");
+ 140   2          WEB_PRINTF(pReq, "    <th width=\"200\">Syslog Clear</th>\n");
+ 141   2      
+ 142   2          WEB_PRINTF(pReq, "    <td width=\"150\">\n");
+ 143   2          WEB_PRINTF(pReq, "      <select name=\"state\" style=\"width:150\">\n");
+ 144   2      
+ 145   2          WEB_PRINTF(pReq, "    <option value=\"0\" selected >No \n");          
+ 146   2          WEB_PRINTF(pReq, "    <option value=\"1\" >Yes \n");
+ 147   2      
+ 148   2          WEB_PRINTF(pReq, "      </select>\n");
+ 149   2          WEB_PRINTF(pReq, "    </td>\n");
+ 150   2      
+ 151   2          WEB_PRINTF(pReq, "  <tr>\n");
+ 152   2          WEB_PRINTF(pReq, "</table>\n");
+ 153   2      
+ 154   2          WEB_PRINTF(pReq, "  <input type=\"submit\" value=\"   Apply   \">\n");
+ 155   2          WEB_PRINTF(pReq, "  <input type=\"hidden\" name=\"cmd\" value=\"syslogbuf\">\n");
+ 156   2          WEB_PRINTF(pReq, "  <br style=\"line-height:50%%\">\n");
+ 157   2      
+ 158   2      
+ 159   2          WEB_PRINTF(pReq, "<br>\n");
+ 160   2          WEB_PRINTF(pReq, "<table border=\"1\">\n");
+ 161   2      
+ 162   2        //  WEB_PRINTF(pReq, "    <th width=\"15\">%d</th>\n", (uint16)headIndex);
+ 163   2        //  WEB_PRINTF(pReq, "    <th width=\"15\">%d</th>\n", (uint16)tailIndex);
+ 164   2          WEB_PRINTF(pReq, "    <th width=\"15\">ID</th>\n");
+ 165   2          WEB_PRINTF(pReq, "    <th width=\"45\">Time</th>\n");
+ 166   2          WEB_PRINTF(pReq, "    <th width=\"15\">Severity</th>\n");
+ 167   2          WEB_PRINTF(pReq, "    <th width=\"450\">Message Content</th>\n");
+ 168   2        //headIndex = 0;
+ 169   2      //  tailIndex = 1;
+ 170   2      
+ 171   2      
+ 172   2          while(headIndex != tailIndex)
+ 173   2          {
+ 174   3            memset(&sysLogBufEntry, 0x00, sizeof(sal_flash_syslog_buf_entry_t));
+C51 COMPILER V9.60.0.0   WEB_SYSLOGBUF                                                     11/24/2026 11:32:01 PAGE 4   
+
+ 175   3            sal_flash_syslog_buf_get(&sysLogBufEntry, headIndex);
+ 176   3            timestamp = sysLogBufEntry.timestamp;
+ 177   3      
+ 178   3            // Format time, "ddd yyyy-mm-dd hh:mm:ss zzz"
+ 179   3            calcDate(&ts, timestamp);
+ 180   3            sprintf(timeStr, "%s %d %02d:%02d:%02d    \0", months[ts.tm_mon], (uint16)ts.tm_mday, (uint16)ts.tm_hour
+             -, (uint16)ts.tm_min, (uint16)ts.tm_sec);
+ 181   3      
+ 182   3            WEB_PRINTF(pReq, "  <tr>\n");
+ 183   3        //    WEB_PRINTF(pReq, "    <td width=\"15\">%d</td>\n", (uint16)sysLogBufEntry.sysLogIdBuf);
+ 184   3            WEB_PRINTF(pReq, "    <td width=\"15\">%d</td>\n", (uint16)logId);
+ 185   3            WEB_PRINTF(pReq, "    <td width=\"45\">%s</td>\n", timeStr);
+ 186   3            int_to_str_syslog_severity(sysLogBufEntry.sysLogSevBuf, pReq);
+ 187   3      
+ 188   3            if(sysLogBufEntry.sysLogIdBuf == SYSLOG_MSG_PORT_LINK_DOWN || sysLogBufEntry.sysLogIdBuf == SYSLOG_MSG_
+             -PORT_LINK_UP)
+ 189   3            {
+ 190   4              WEB_PRINTF(pReq, "    <td width=\"450\">Port %d %s</td>\n", (uint16)sysLogBufEntry.addInfo, syslogmsgc
+             -ontent[sysLogBufEntry.sysLogIdBuf]);
+ 191   4            }
+ 192   3            else
+ 193   3            {
+ 194   4              WEB_PRINTF(pReq, "    <td width=\"450\">%s</td>\n", syslogmsgcontent[sysLogBufEntry.sysLogIdBuf]);
+ 195   4            }
+ 196   3            
+ 197   3        //    WEB_PRINTF(pReq, "    <td align=\"left\" style=\"width:250px;\">%s</td align=\"center\">\n", "HAPPY")
+             -;
+ 198   3            WEB_PRINTF(pReq, "  </tr>\n");
+ 199   3            logId++;
+ 200   3            headIndex++;
+ 201   3            if(headIndex == SAL_SYS_LOG_BUF_MAX_ENTRY)
+ 202   3            {
+ 203   4              headIndex = 0; //wrap around
+ 204   4            }
+ 205   3          }
+ 206   2          WEB_PRINTF(pReq, "</table>\n");
+ 207   2        }
+ 208   1      
+ 209   1        WEB_PRINTF(pReq, "</form>\n");
+ 210   1        WEB_PRINTF(pReq, "</fieldset>\n");
+ 211   1        WEB_PRINTF(pReq, "</center>\n");
+ 212   1        WEB_PRINTF(pReq, "</body>\n");
+ 213   1        WEB_PRINTF(pReq, "</html>\n");
+ 214   1      
+ 215   1          WEB_END(pReq);
+ 216   1      
+ 217   1          return SUCCESS;
+ 218   1      
+ 219   1      }
+ 220          
+ 221          /*
+ 222           * Function: post_syslogbufsec
+ 223           * ---------------------------
+ 224           * Processes syslog buffer clear form submission.
+ 225           * Extracts clear state (Yes/No) from POST data.
+ 226           * If Yes, resets head/tail indices and clears buffer.
+ 227           * Saves configuration to flash and shows confirmation message.
+ 228           */
+ 229          int32 post_syslogbufsec(struct http_request_s *pReq)
+ 230          {
+ 231   1          uint8           *pValue;
+ 232   1        sal_enable_t  syslogBufClear = 0;
+C51 COMPILER V9.60.0.0   WEB_SYSLOGBUF                                                     11/24/2026 11:32:01 PAGE 5   
+
+ 233   1      
+ 234   1          WEB_VAR(pReq, "state", &pValue);
+ 235   1          if (pValue) {
+ 236   2              syslogBufClear = atoi(pValue);
+ 237   2          }
+ 238   1        
+ 239   1          if (syslogBufClear == 1)
+ 240   1          {
+ 241   2          sal_sys_syslog_headIdx_set(DFLT_SYSLOG_BUF_HEAD_IDX, 1);
+ 242   2          sal_sys_syslog_tailIdx_set(DFLT_SYSLOG_BUF_TAIL_IDX, 1);
+ 243   2      
+ 244   2          //Clear buffer
+ 245   2          sal_syslog_buf_head_idx_set(DFLT_SYSLOG_BUF_HEAD_IDX);  
+ 246   2          sal_syslog_buf_tail_idx_set(DFLT_SYSLOG_BUF_TAIL_IDX);
+ 247   2          
+ 248   2          sal_flash_cfg_save();
+ 249   2      
+ 250   2          printmsg(pReq, "Syslog Messages Cleared..");
+ 251   2          }
+ 252   1            
+ 253   1          get_syslogbufsec(pReq);
+ 254   1      
+ 255   1          return SUCCESS;
+ 256   1      }
+ 257          #endif
+ 258          
+ 259          
+ 260          /* ==================================================================
+ 261           *  PDU port-name and threshold storage (flash) and helpers
+ 262           *
+ 263           *  Names      : sal_flash_pdu_names_get/set  (salflash.c, 8 x 33 bytes)
+ 264           *  Thresholds : sal_flash_pdu_thr_get/set    (salflash.c, own sector at
+ 265           *               FLSH_PDU_THR_START, whole watts 0..3000 per outlet)
+ 266           *
+ 267           *  get_pdu() reads both from flash and prints them straight into the
+ 268           *  page, so nothing has to be loaded from MCU1 when the page opens.
+ 269           *  (This section is above get_pdu() on purpose: get_pdu() uses it.)
+ 270           * ================================================================== */
+ 271          #define PDU_NUM_PORTS      8
+ 272          #define PDU_NAME_MAX_LEN   32
+ 273          char far pdu_names[PDU_NUM_PORTS][PDU_NAME_MAX_LEN + 1] = {
+ 274              "", "", "", "", "", "", "", ""
+ 275          };
+ 276          
+ 277          /* Persistent outlet-name APIs implemented in salflash.c */
+ 278          extern int32 sal_flash_pdu_names_get(uint8 far *pNames);
+ 279          extern int32 sal_flash_pdu_names_set(uint8 far *pNames);
+ 280          
+ 281          /* Persistent outlet-threshold APIs implemented in salflash.c
+ 282             (SAL_ERR_SUCCESS from _get only when a valid pair is stored) */
+ 283          extern int32 sal_flash_pdu_thr_get(uint8 port, uint16 *pMin, uint16 *pMax);
+ 284          extern int32 sal_flash_pdu_thr_set(uint8 port, uint16 mn, uint16 mx);
+ 285          
+ 286          static int pdu_hex_value(char c)
+ 287          {
+ 288   1          if(c >= '0' && c <= '9') return c - '0';
+ 289   1          if(c >= 'A' && c <= 'F') return c - 'A' + 10;
+ 290   1          if(c >= 'a' && c <= 'f') return c - 'a' + 10;
+ 291   1          return -1;
+ 292   1      }
+ 293          
+ 294          static void pdu_url_decode(const char *src, char *dst, int dst_size)
+C51 COMPILER V9.60.0.0   WEB_SYSLOGBUF                                                     11/24/2026 11:32:01 PAGE 6   
+
+ 295          {
+ 296   1          int n = 0, hi, lo;
+ 297   1          if(!src || !dst || dst_size <= 0) return;
+ 298   1          while(*src && n < dst_size - 1)
+ 299   1          {
+ 300   2              if(*src == '%' && src[1] && src[2])
+ 301   2              {
+ 302   3                  hi = pdu_hex_value(src[1]); lo = pdu_hex_value(src[2]);
+ 303   3                  if(hi >= 0 && lo >= 0) { dst[n++] = (char)((hi << 4) | lo); src += 3; }
+ 304   3                  else dst[n++] = *src++;
+ 305   3              }
+ 306   2              else if(*src == '+') { dst[n++] = ' '; src++; }
+ 307   2              else dst[n++] = *src++;
+ 308   2          }
+ 309   1          dst[n] = '\0';
+ 310   1      }
+ 311          
+ 312          static int pdu_get_query_str(struct http_request_s *pReq, const char *name,
+ 313                                       char *out, int out_size)
+ 314          {
+ 315   1          const char *p, *end, *ks, *ke;
+ 316   1          int nlen, i;
+ 317   1          if(!pReq || !pReq->pPath || !name || !out || out_size <= 0) return 0;
+ 318   1          nlen = (int)strlen(name); p = (const char *)pReq->pPath;
+ 319   1          while(*p && *p != '?' && *p != ' ' && *p != '\r' && *p != '\n') p++;
+ 320   1          if(*p != '?') return 0;
+ 321   1          p++; end = p;
+ 322   1          while(*end && *end != ' ' && *end != '\r' && *end != '\n') end++;
+ 323   1          while(p < end)
+ 324   1          {
+ 325   2              ks = p;
+ 326   2              while(p < end && *p != '=' && *p != '&') p++;
+ 327   2              ke = p;
+ 328   2              if(p < end && *p == '=')
+ 329   2              {
+ 330   3                  p++;
+ 331   3                  if((int)(ke - ks) == nlen && memcmp(ks, name, nlen) == 0)
+ 332   3                  {
+ 333   4                      i = 0;
+ 334   4                      while(p < end && *p != '&' && i < out_size - 1) out[i++] = *p++;
+ 335   4                      out[i] = '\0'; return 1;
+ 336   4                  }
+ 337   3                  while(p < end && *p != '&') p++;
+ 338   3              }
+ 339   2              if(p < end && *p == '&') p++;
+ 340   2          }
+ 341   1          return 0;
+ 342   1      }
+ 343          
+ 344          static void pdu_json_write_string(struct http_request_s *pReq, const char *s)
+ 345          {
+ 346   1          char c;
+ 347   1          WEB_PUTS(pReq, "\"");
+ 348   1          while((c = *s++) != '\0')
+ 349   1          {
+ 350   2              if(c == '"' || c == '\\') { WEB_PUTS(pReq, "\\"); WEB_PRINTF(pReq, "%c", c); }
+ 351   2              else if((unsigned char)c >= 32) WEB_PRINTF(pReq, "%c", c);
+ 352   2          }
+ 353   1          WEB_PUTS(pReq, "\"");
+ 354   1      }
+ 355          
+ 356          /* name text inside an HTML attribute value="..." */
+C51 COMPILER V9.60.0.0   WEB_SYSLOGBUF                                                     11/24/2026 11:32:01 PAGE 7   
+
+ 357          static void pdu_html_attr(struct http_request_s *pReq, const char *s)
+ 358          {
+ 359   1          char  c;
+ 360   1          uint8 k = 0;
+ 361   1          while(k++ < PDU_NAME_MAX_LEN && (c = *s++) != '\0')
+ 362   1          {
+ 363   2              if(c == '"')      WEB_PUTS(pReq, "&quot;");
+ 364   2              else if(c == '&') WEB_PUTS(pReq, "&amp;");
+ 365   2              else if(c == '<') WEB_PUTS(pReq, "&lt;");
+ 366   2              else if(c == '>') WEB_PUTS(pReq, "&gt;");
+ 367   2              else if((unsigned char)c >= 32) WEB_PRINTF(pReq, "%c", c);
+ 368   2          }
+ 369   1      }
+ 370          
+ 371          /* Store MIN/MAX of one outlet in flash. 1 = stored (or already identical,
+ 372             then flash is not written again), 0 = rejected or flash error. */
+ 373          static uint8 pdu_thr_store(int port, int mn, int mx)
+ 374          {
+ 375   1          uint16 cm, cx;
+ 376   1      
+ 377   1          if(port < 1 || port > PDU_NUM_PORTS || mn < 0 || mx > 3000 || mn >= mx)
+ 378   1              return 0;
+ 379   1      
+ 380   1          if(sal_flash_pdu_thr_get((uint8)port, &cm, &cx) == SAL_ERR_SUCCESS &&
+ 381   1             cm == (uint16)mn && cx == (uint16)mx)
+ 382   1              return 1;
+ 383   1      
+ 384   1          return (sal_flash_pdu_thr_set((uint8)port, (uint16)mn, (uint16)mx) == SAL_ERR_SUCCESS) ? 1 : 0;
+ 385   1      }
+ 386          
+ 387          
+ 388          /*
+ 389           * Function: get_pdu
+ 390           * -----------------
+ 391           * PDU Rack 8 outlets control page.
+ 392           *   [GRID]  4 outlets per row (2 rows), 2 columns on narrow screens.
+ 393           *   [ALL]   "ALL ON" / "ALL OFF" buttons in the header.
+ 394           *   [UNIT]  MIN / MAX thresholds are whole watts (0-3000 W).
+ 395           *   [FLASH] Names and thresholds are read from flash HERE and printed
+ 396           *           into the page (value="..."), so the page shows them at once.
+ 397           *           An outlet whose threshold was never stored has empty Min/Max.
+ 398           *           "Sync from MCU1" (idle button, top right) reads all outlets
+ 399           *           from MCU1 one by one, then stores them in flash.
+ 400           *   [UI3]   Each outlet card has 3 blocks, one under the other:
+ 401           *             1. RELAY      : ON / OFF radios and Apply side by side
+ 402           *             2. NAME       : 32-character name box, small Edit + wide Save
+ 403           *             3. THRESHOLD  : Min / Max, small Edit + wide "Apply & Save"
+ 404           *           "Apply & Save" sends  P:n MIN:x MAX:y  (wait PENDING), then
+ 405           *           SAVE (wait SAVE OK), then (2 s later) stores the pair in flash.
+ 406           *   [PWR]   "Power: x W" per outlet = input voltage x outlet current.
+ 407           *   [NOCUR] The per-outlet "Current" line is hidden (commented out).
+ 408           *   [HOLD]  Auto refresh (every 5 s) pauses while the user is acting:
+ 409           *           - ON/OFF changed: 10 s to press Apply, otherwise the radio goes
+ 410           *             back to the real relay state, refresh resumes and
+ 411           *             "Change not applied" is shown.
+ 412           *           - Name / threshold Edit: 60 s idle, then the edit is cancelled
+ 413           *             and the old value is restored.
+ 414           *           - Apply, Save, All ON / All OFF and Sync also pause it.
+ 415           *   [BUSY]  UART-collision fix: while a threshold Apply / Sync is running,
+ 416           *           getPduData() returns at once (busy counter), so NO get_pdu_status
+ 417           *           request reaches the RTL and no GET_STATUS goes out on the UART in
+ 418           *           the middle of a threshold exchange. A status request that is
+C51 COMPILER V9.60.0.0   WEB_SYSLOGBUF                                                     11/24/2026 11:32:01 PAGE 8   
+
+ 419           *           already in flight is waited for first.
+ 420           *   [NOFLASHRACE] Flash writes (thrStore) happen only when the UART is quiet:
+ 421           *           Apply: 2 s after SAVE OK.  Sync: after ALL 8 outlets were read.
+ 422           *   [NORESEND] No automatic second SET after TIMEOUT: the result is shown and
+ 423           *           the user presses Apply again (a blind resend confused MCU1).
+ 424           *   [SCHED] Per-outlet schedule on every outlet card. About 5 s after load,
+ 425           *           then every 60 s, /get_rtc_time is read ("ON":[8] / "OFF":[8],
+ 426           *           value 0 = not set, else 1 + HH*60 + MM) and each outlet card
+ 427           *           shows  ON hh:mm  in dark green and  OFF hh:mm  in dark red.
+ 428           */
+ 429          int32 get_pdu(struct http_request_s *pReq)
+ 430          {
+ 431   1          int port = 0;
+ 432   1      
+ 433   1          /* names from flash (the thresholds are read per outlet in the loop) */
+ 434   1          if (sal_flash_pdu_names_get((uint8 far *)pdu_names) != SAL_ERR_SUCCESS)
+ 435   1              memset(pdu_names, 0, sizeof(pdu_names));
+ 436   1      
+ 437   1          WEB_BEGIN(pReq);
+ 438   1          WEB_STATUS(pReq, HTTP_STATUS_OK);
+ 439   1          WEB_HEADER(pReq, "Content-Type: text/html");
+ 440   1          WEB_PUTS(pReq, "<html lang=\"en\"><head><meta charset=\"UTF-8\"><meta name=\"viewport\" content=\"widt
+             -h=device-width,initial-scale=1.0\"><title>PDU Rack 8 Outlets Control</title><style>\n");
+ 441   1          WEB_PUTS(pReq, "*{box-sizing:border-box;margin:0;padding:0}"
+ 514   1              ":root{--bg1:#eef0f2;--panel:#fff;--border:#dde1e6;--green:#2f9e44;--red:#e03131;--txt:#1c1f23;--t
+             -xtdim:#6b7280}"
+ 514   1              "body{font-family:'Segoe UI',Arial,sans-serif;background:var(--bg1);min-height:100vh;padding:14px;
+             -color:var(--txt)}"
+ 514   1              ".container{max-width:1500px;margin:0 auto}"
+ 514   1              ".header{border-bottom:2px solid var(--green);padding:4px 4px 12px;margin-bottom:20px;display:flex
+             -;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px}"
+ 514   1              ".page-title{font-size:18px;font-weight:700;letter-spacing:.5px;text-transform:uppercase;color:var
+             -(--txt);display:flex;align-items:center;gap:8px}"
+ 514   1              ".page-title .ico{font-size:18px}"
+ 514   1              ".header-right{display:flex;align-items:center;gap:28px}"
+ 514   1              ".header-item{display:flex;flex-direction:column;align-items:flex-end;gap:2px;min-width:140px}"
+ 514   1              ".header-item .label{font-size:11px;font-weight:600;color:var(--txt);text-transform:uppercase;lett
+             -er-spacing:.6px}"
+ 514   1              ".header-item b{font-size:18px;font-weight:700;color:var(--txt);letter-spacing:.5px;line-height:1.
+             -2}"
+ 514   1              /* [GRID] exactly 4 cards per row; 2 on medium, 1 on small screens */
+ 514   1              ".port-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:18px}"
+ 514   1              "@media(max-width:1100px){.port-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}"
+ 514   1              "@media(max-width:600px){.port-grid{grid-template-columns:1fr}}"
+ 514   1              ".port-item{position:relative;background:var(--panel);border:2px solid #0f1a2b;border-radius:12px;
+             -padding:16px;text-align:left;box-shadow:0 1px 3px rgba(20,22,25,.06);transition:border-color .2s,box-shadow .2s,backgrou
+             -nd .3s,filter .3s}"
+ 514   1              ".port-item:hover{box-shadow:0 3px 10px rgba(20,22,25,.1)}"
+ 514   1              ".port-item.off-gray{background:#e8e8e8!important;border-color:#0f1a2b!important;box-shadow:none}"
+ 514   1              ".port-item.off-gray .port-label,.port-item.off-gray .port-status,.port-item.off-gray .port-curren
+             -t,.port-item.off-gray .port-current .current-value,.port-item.off-gray .port-controls label,.port-item.off-gray .port-co
+             -ntrols span{color:#9e9e9e!important}"
+ 514   1              ".port-item.off-gray .port-apply{background:#d0d0d0!important;border-color:#b0b0b0!important;color
+             -:#757575!important}"
+ 514   1              ".port-item.off-gray .socket-icon{filter:grayscale(100%);opacity:.65}"
+ 514   1              ".port-item.on-normal{background:var(--panel);border-color:#0f1a2b}"
+ 514   1              ".port-item.pending{opacity:.65;pointer-events:none}"
+ 514   1              ".port-top{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:12p
+             -x}"
+ 514   1              ".port-info{display:flex;flex-direction:column;gap:4px;flex:1 1 auto;min-width:0}"
+ 514   1              ".socket-icon{width:84px;height:84px;flex-shrink:0}"
+ 514   1              ".socket-icon svg{width:120%;height:120%}"
+C51 COMPILER V9.60.0.0   WEB_SYSLOGBUF                                                     11/24/2026 11:32:01 PAGE 9   
+
+ 514   1              ".socket-icon .outline{stroke-width:3}"
+ 514   1              ".socket-icon .pins{fill:none;stroke-width:3}"
+ 514   1              ".socket-icon.on .outline{stroke:#1E8E3E;stroke-width:4;fill:#D8F0DB}"
+ 514   1              ".socket-icon.on .pins{stroke:#1E8E3E;stroke-width:4}"
+ 514   1              ".socket-icon.on{border:3px solid #1E8E3E;border-radius:12px;padding:4px;box-sizing:border-box}"
+ 514   1              ".socket-icon.off .outline,.socket-icon.off .pins{stroke:#A0A0A0;opacity:1}"
+ 514   1              ".socket-icon.off .fill{fill:#E5E5E5;opacity:.30}"
+ 514   1              ".socket-icon.off{border:3px solid #E5E5E5;border-radius:12px;padding:4px;box-sizing:border-box}"
+ 514   1              ".port-label{font-size:16px;font-weight:700;letter-spacing:.5px;text-transform:uppercase;color:var
+             -(--txtdim)}"
+ 514   1              ".port-status{font-size:19px;font-weight:700;letter-spacing:.5px}"
+ 514   1              ".port-status.on{color:var(--green)}"
+ 514   1              ".port-status.off{color:var(--red)}"
+ 514   1              ".port-current{font-size:13px;color:var(--txtdim);margin-top:2px}"
+ 514   1              ".port-current .current-value{font-weight:600;color:var(--txt)}"
+ 514   1              /* blocks: relay / name / threshold */
+ 514   1              ".blk{margin-top:10px;padding-top:10px;border-top:1px solid var(--border)}"
+ 514   1              ".blk-t{font-size:12px;font-weight:800;color:#111;text-transform:uppercase;letter-spacing:.5px;mar
+             -gin-bottom:6px}"
+ 514   1              ".t-relay{color:#111}"
+ 514   1              ".t-name{color:#111}"
+ 514   1              ".t-thr{color:#111}"
+ 514   1              ".t-pwr{font-size:12px;font-weight:800;letter-spacing:.5px;text-transform:uppercase;color:#c2410c}
+             -"
+ 514   1              ".port-controls{display:flex;align-items:center;gap:12px}"
+ 514   1              ".port-controls label{display:flex;align-items:center;gap:5px;font-size:13px;font-weight:600;curso
+             -r:pointer}"
+ 514   1              ".port-controls input[type=\"radio\"]{accent-color:var(--green);width:16px;height:16px;cursor:poin
+             -ter}"
+ 514   1              ".port-controls input[type=\"radio\"]:checked+span{color:var(--green)}"
+ 514   1              ".port-controls input[type=\"radio\"][value=\"0\"]:checked+span{color:var(--red)}"
+ 514   1              ".port-controls input[type=\"radio\"][value=\"0\"]{accent-color:var(--red)}"
+ 514   1              ".port-apply{flex:1;min-width:0;padding:8px 0;border:2px solid #9E9E9E;border-radius:6px;font-size
+             -:12px;font-weight:700;letter-spacing:.5px;text-transform:uppercase;cursor:pointer;transition:all .2s;background:#C0C0C0;
+             -color:#000}"
+ 514   1              ".port-apply:hover{transform:translateY(-1px);box-shadow:0 2px 8px rgba(0,0,0,.15)}"
+ 514   1              ".port-apply:disabled{cursor:not-allowed;opacity:1}"
+ 514   1              ".port-apply.on-state{background:#A5D6A7;border-color:#81C784;color:#1b5e20}"
+ 514   1              ".port-apply.on-state:hover{background:#90C695;border-color:#81C784;color:#1b5e20}"
+ 514   1              ".port-apply.off-state{background:#E0E0E0;border-color:#BDBDBD;color:#424242}"
+ 514   1              ".port-apply.off-state:hover{background:#D5D5D5;border-color:#BDBDBD;color:#424242}"
+ 514   1              ".port-apply.applying{background:#E0E0E0;border-color:#BDBDBD;color:#424242;cursor:wait;animation:
+             -pulse 1s infinite}"
+ 514   1              "@keyframes pulse{0%,100%{opacity:1}50%{opacity:.7}}"
+ 514   1              /* name block: full width box, 32 characters visible */
+ 514   1              ".port-name{width:100%;font-size:12px;font-weight:600;color:var(--txt);padding:6px 6px;border:1px 
+             -solid var(--border);border-radius:4px;background:#fff;font-family:inherit}"
+ 514   1              ".port-name::placeholder{color:#b0b0b0;font-weight:400}"
+ 514   1              ".port-name:disabled{background:#f3f4f6;color:#374151}"
+ 514   1              ".port-name:focus{outline:none;border-color:var(--green);box-shadow:0 0 0 2px rgba(47,158,68,.15)}
+             -"
+ 514   1              /* Edit small, Save wide - same look as the threshold buttons */
+ 514   1              ".name-actions{display:flex;gap:6px;margin-top:8px}"
+ 514   1              ".name-btn{padding:8px 12px;border:2px solid #9e9e9e;border-radius:6px;background:#f5f7fa;color:#2
+             -4415f;font-size:12px;font-weight:700;cursor:pointer}"
+ 514   1              ".name-btn.save{flex:1;padding:8px 0;border-color:#1e88e5;background:#e3f2fd;color:#0d47a1;letter-
+             -spacing:.5px;text-transform:uppercase}"
+ 514   1              ".name-btn.save:hover:not(:disabled){background:#d0e7fb}"
+ 514   1              ".name-btn:disabled{opacity:.5;cursor:default}\n");
+ 515   1          WEB_PUTS(pReq, ".thr-row{display:flex;gap:8px}"
+ 528   1              ".thr-row label{flex:1;display:flex;flex-direction:column;gap:3px;font-size:11px;font-weight:600;c
+             -olor:var(--txtdim);text-transform:uppercase;letter-spacing:.4px}"
+C51 COMPILER V9.60.0.0   WEB_SYSLOGBUF                                                     11/24/2026 11:32:01 PAGE 10  
+
+ 528   1              ".thr-row input{width:100%;padding:5px 6px;border:1px solid var(--border);border-radius:4px;font-s
+             -ize:13px;font-family:inherit}"
+ 528   1              ".thr-row input:disabled{background:#f3f4f6;color:#4b5563}"
+ 528   1              ".thr-btns{display:flex;gap:6px;margin-top:8px}"
+ 528   1              ".thr-apply{flex:1;padding:8px 0;border:2px solid #1e88e5;border-radius:6px;background:#e3f2fd;col
+             -or:#0d47a1;font-size:12px;font-weight:700;letter-spacing:.5px;text-transform:uppercase;cursor:pointer}"
+ 528   1              ".thr-apply:hover{background:#d0e7fb}.thr-apply:disabled{opacity:.6;cursor:default}"
+ 528   1              ".thr-edit{padding:8px 12px;border:2px solid #9e9e9e;border-radius:6px;background:#f5f7fa;color:#2
+             -4415f;font-size:12px;font-weight:700;cursor:pointer}.thr-edit:disabled{opacity:.5;cursor:default}"
+ 528   1              ".thr-msg{font-size:11px;min-height:14px;margin-top:4px;color:var(--txtdim);word-break:break-word}
+             -.thr-msg.err{color:var(--red)}"
+ 528   1              ".thr-flag{display:none;margin-top:4px;padding:1px 6px;border-radius:3px;background:#fff3cd;color:
+             -#8a6d00;font-size:10px;font-weight:700}.thr-flag.on{display:inline-block}"
+ 528   1              /* Sync button (idle by default; nothing is loaded when the page opens) */
+ 528   1              ".thr-save-bar{display:flex;justify-content:flex-end;align-items:center;gap:10px;padding:10px 0 12
+             -px}"
+ 528   1              ".thr-sync{padding:8px 14px;border:2px solid #9e9e9e;border-radius:6px;background:#f5f7fa;color:#2
+             -4415f;font-size:12px;font-weight:700;letter-spacing:.5px;text-transform:uppercase;cursor:pointer}"
+ 528   1              ".thr-sync:disabled{opacity:.6;cursor:wait}\n");
+ 529   1          /* [ALL] CSS for the ALL ON / ALL OFF buttons */
+ 530   1          WEB_PUTS(pReq, ".all-on,.all-off{padding:8px 14px;border-radius:6px;color:#fff;font-size:12px;font-wei
+             -ght:700;letter-spacing:.5px;text-transform:uppercase;cursor:pointer;border:2px solid}"
+ 534   1              ".all-on{background:#2f9e44;border-color:#1e7e34}.all-on:hover{background:#278a3b}"
+ 534   1              ".all-off{background:#e03131;border-color:#b02525}.all-off:hover{background:#c92a2a}"
+ 534   1              ".all-on:disabled,.all-off:disabled{opacity:.6;cursor:wait}"
+ 534   1              "</style></head>\n");
+ 535   1      
+ 536   1          /* ===== JavaScript ===== */
+ 537   1          WEB_PUTS(pReq, "<script>\n");
+ 538   1          /* state: lastV = input voltage for the power, ready = first status arrived,
+ 539   1             holds/rT/nT/tT/nOrig/thrOrig = pause-refresh bookkeeping,
+ 540   1             [BUSY] busy = number of running threshold jobs, inflight = a status request is running */
+ 541   1          WEB_PUTS(pReq, "let fetchFlag=true,fetchInterval,lastV=0,ready=false,holds={},rT={},nT={},tT={},nOrig=
+             -{},thrOrig={},busy=0,inflight=0;"
+ 584   1              "async function getPduData(){if(busy||inflight)return;inflight=1;try{let r=await fetch('/get_pdu_s
+             -tatus',{cache:'no-store'});"
+ 584   1              "if(!r.ok)throw new Error(r.status);let d=await r.json(),v=d.v||d.V||0,e=document.getElementById('
+             -voltageDisplay');"
+ 584   1              "if(e)e.textContent=v.toFixed(1)+'V';lastV=v;let p=d.p||d.P||[0,0,0,0,0,0,0,0],i=d.i||d.I||[d.I1||
+             -0,d.I2||0,d.I3||0,d.I4||0,d.I5||0,d.I6||0,d.I7||0,d.I8||0],t=0;"
+ 584   1              "for(let n=0;n<8;n++){let c=i[n]?i[n]/100:0;t+=c;applyPortState(n+1,p[n]||0,c)}let cl=document.get
+             -ElementById('currentDisplay');"
+ 584   1              "if(cl){let w=Math.min(v*t,9999.99);cl.textContent=w.toFixed(2).padStart(5,'0')+' W'}"
+ 584   1              "if(!ready){ready=true;setCtl(true)}}catch(x){console.error('PDU:',x)}finally{inflight=0}}"
+ 584   1              "function editPortName(port){let el=document.getElementById('port-name-'+port),eb=document.getElem
+             -entById('name-edit-'+port),sb=document.getElementById('name-save-'+port);"
+ 584   1              "if(!el)return;nOrig[port]=el.value;el.disabled=false;el.focus();el.select();if(eb)eb.disabled=tru
+             -e;if(sb)sb.disabled=false;nameTouch(port)}"
+ 584   1              "async function savePortName(port){let el=document.getElementById('port-name-'+port),eb=document.g
+             -etElementById('name-edit-'+port),sb=document.getElementById('name-save-'+port);"
+ 584   1              "if(!el||el.disabled||!sb||sb.disabled)return;let name=el.value.slice(0,32);el.value=name;sb.disab
+             -led=true;sb.textContent='Saving...';clearTimeout(nT[port]);"
+ 584   1              "try{let u=`/set_pdu_name?port=${port}&name=${encodeURIComponent(name)}`,r=await fetch(u,{cache:'n
+             -o-store'});let t=(await r.text()).trim();"
+ 584   1              "if(!r.ok||t!=='OK')throw new Error(t||r.status);el.disabled=true;el.title=name;nOrig[port]=name;i
+             -f(eb)eb.disabled=false;sb.textContent='Saved';el.style.borderColor='#2f9e44';release('n'+port);"
+ 584   1              "setTimeout(()=>{sb.textContent='Save';el.style.borderColor=''},1200)}catch(e){console.error('save
+             - name:',e);sb.disabled=false;sb.textContent='Retry';el.style.borderColor='#e03131';nameTouch(port)}}"
+ 584   1              "function applyPortState(n,st,cur){let s=document.getElementById(`socket-${n}`),sS=document.getEle
+             -mentById(`port-status-${n}`),"
+ 584   1              "it=document.getElementById(`port-item-${n}`),rO=document.getElementById(`radio-on-${n}`),rF=docum
+             -ent.getElementById(`radio-off-${n}`),"
+C51 COMPILER V9.60.0.0   WEB_SYSLOGBUF                                                     11/24/2026 11:32:01 PAGE 11  
+
+ 584   1              "b=document.getElementById(`apply-btn-${n}`),cd=document.getElementById(`current-display-${n}`);if
+             -(!s)return;"
+ 584   1              "if(cd)cd.textContent=(cur||0).toFixed(2)+'A';"
+ 584   1              "let pd=document.getElementById(`power-display-${n}`);if(pd)pd.textContent=((cur||0)*lastV).toFixe
+             -d(2).padStart(5,'0')+' W';"
+ 584   1              "let h=holds['r'+n];"
+ 584   1              "if(st===1){if(sS){sS.textContent='ON';sS.className='port-status on'}if(it)it.className='port-item
+             - on-normal';"
+ 584   1              "if(rO&&!h)rO.checked=true;if(rF&&!h)rF.checked=false;if(b){b.textContent='Apply';b.className='por
+             -t-apply on-state'};"
+ 584   1              "s.className=cur>0.01?'socket-icon on':'socket-icon off';s.dataset.state='on'}"
+ 584   1              "else{s.className='socket-icon off';s.dataset.state='off';if(sS){sS.textContent='OFF';sS.className
+             -='port-status off'};"
+ 584   1              "if(it)it.className='port-item off-gray';if(rO&&!h)rO.checked=false;if(rF&&!h)rF.checked=true;"
+ 584   1              "if(b){b.textContent='Apply';b.className='port-apply off-state'}}}"
+ 584   1              "async function applyPort(n){let s=document.getElementById(`socket-${n}`),b=document.getElementByI
+             -d(`apply-btn-${n}`),"
+ 584   1              "it=document.getElementById(`port-item-${n}`),rO=document.getElementById(`radio-on-${n}`);"
+ 584   1              "if(!s||!b||b.disabled)return;clearTimeout(rT[n]);let rm=document.getElementById('relay-msg-'+n);i
+             -f(rm)rm.textContent='';"
+ 584   1              "let ns=(rO&&rO.checked)?1:0,cv=(s.dataset.state==='on')?1:0;"
+ 584   1              "if(ns===cv){release('r'+n);b.textContent='Already Set';let sc=ns===1?'on-state':'off-state';"
+ 584   1              "setTimeout(()=>{b.textContent='Apply';b.className='port-apply '+sc},10000);return}"
+ 584   1              "hold('r'+n);let as=Date.now(),ok=true;fetchFlag=false;if(it)it.classList.add('pending');b.disable
+             -d=true;"
+ 584   1              "b.textContent='Applying...';b.className='port-apply applying';"
+ 584   1              "let c=new AbortController(),tid=setTimeout(()=>c.abort(),5000);"
+ 584   1              "try{let u=`/set_port${n}?state=${ns}`,t0=Date.now(),r=await fetch(u,{cache:'no-store',signal:c.si
+             -gnal});"
+ 584   1              "if(!r.ok)throw new Error(r.status);let el=Date.now()-t0;if(el<1000)await new Promise(x=>setTimeou
+             -t(x,1000-el));"
+ 584   1              "await r.text();applyPortState(n,ns,0)}catch(e){clearTimeout(tid);ok=false;"
+ 584   1              "b.textContent=e.name==='AbortError'?'Timeout - Retry':'Failed - Retry';b.className='port-apply'}"
+ 584   1              "finally{clearTimeout(tid);if(ok)for(let i=0;i<5;i++){if((s.dataset.state==='on'?1:0)===ns)break;"
+ 584   1              "if(i<4)await new Promise(r=>setTimeout(r,350))}let te=Date.now()-as;if(te<3000)await new Promise(
+             -r=>setTimeout(r,2000-te));"
+ 584   1              "if(ok){b.textContent='Apply';let sc=ns===1?'on-state':'off-state';b.className='port-apply '+sc}"
+ 584   1              "if(it)it.classList.remove('pending');b.disabled=false;release('r'+n);fetchFlag=true}}"
+ 584   1              "function startTimer(){fetchInterval=setInterval(()=>{if(fetchFlag&&!held())getPduData()},5000)}\n
+             -");
+ 585   1          /* [HOLD] any user action pauses the auto refresh.
+ 586   1             hold(k)/release(k): k = 'r<n>' relay, 'n<n>' name edit, 't<n>' threshold edit. */
+ 587   1          WEB_PUTS(pReq, "function hold(k){holds[k]=1}function release(k){delete holds[k]}function held(){for(le
+             -t k in holds)return true;return false}"
+ 599   1              "function radioTouch(n){let m=document.getElementById('relay-msg-'+n);if(m){m.className='thr-msg';
+             -m.textContent='Press Apply within 10 s'}"
+ 599   1              "hold('r'+n);clearTimeout(rT[n]);rT[n]=setTimeout(function(){radioRevert(n)},10000)}"
+ 599   1              "function radioRevert(n){let s=document.getElementById('socket-'+n),rO=document.getElementById('ra
+             -dio-on-'+n),rF=document.getElementById('radio-off-'+n),m=document.getElementById('relay-msg-'+n),on;"
+ 599   1              "if(!s)return;on=s.dataset.state==='on';if(rO)rO.checked=on;if(rF)rF.checked=!on;release('r'+n);"
+ 599   1              "if(m){m.className='thr-msg err';m.textContent='Change not applied';setTimeout(function(){if(m.tex
+             -tContent==='Change not applied')m.textContent=''},4000)}}"
+ 599   1              "function nameTouch(p){hold('n'+p);clearTimeout(nT[p]);nT[p]=setTimeout(function(){nameCancel(p)},
+             -60000)}"
+ 599   1              "function nameCancel(p){let el=document.getElementById('port-name-'+p),eb=document.getElementById(
+             -'name-edit-'+p),sb=document.getElementById('name-save-'+p);"
+ 599   1              "if(el&&!el.disabled){el.value=(nOrig[p]!==undefined)?nOrig[p]:'';el.disabled=true;el.style.border
+             -Color='';if(eb)eb.disabled=false;if(sb){sb.disabled=true;sb.textContent='Save'}}release('n'+p)}"
+ 599   1              "function thrTouch(n){hold('t'+n);clearTimeout(tT[n]);tT[n]=setTimeout(function(){thrCancel(n)},10
+             -000);holdUart()}"
+ 599   1              "function thrCancel(n){let a=document.getElementById('thr-min-'+n),z=document.getElementById('thr-
+             -max-'+n),m=document.getElementById('thr-msg-'+n);"
+C51 COMPILER V9.60.0.0   WEB_SYSLOGBUF                                                     11/24/2026 11:32:01 PAGE 12  
+
+ 599   1              "clearTimeout(tT[n]);if(a&&!a.disabled){if(thrOrig[n]){a.value=thrOrig[n][0];if(z)z.value=thrOrig[
+             -n][1]}thrLock(n,true);if(m){m.className='thr-msg';m.textContent='Edit cancelled'}}"
+ 599   1              "release('t'+n);unlockAll();freeUart()}\n");
+ 600   1          /* threshold helpers: lock/unlock, UNSAVED badges, [BUSY] begin/end, command + wait for the MCU reply.
+ 601   1             thrCmd: ONE send, then poll every 300 ms; returns the reply text as soon as it holds the wanted
+ 602   1             word, FAIL, ERR or TIMEOUT. No automatic resend (a second SET confused MCU1). Returns '' when
+ 603   1             nothing arrived within ms.
+ 604   1             [EDITLOCK] Threshold Edit locks every other control of the page (lockAll) and asks the switch to
+ 605   1             keep GET_STATUS / GET_RTC off the UART (/uart_hold). 10 s without typing cancels the edit,
+ 606   1             restores the old values, unlocks the page and gives the UART back (freeUart). */
+ 607   1          WEB_PUTS(pReq, "let thrLoaded=true,lastThr='',uiLock=0,lastHold=0;"
+ 620   1              "function sleep(ms){return new Promise(r=>setTimeout(r,ms))}"
+ 620   1              "function holdUart(){let t=Date.now();if(t-lastHold<4000)return;lastHold=t;fetch('/uart_hold?sec=1
+             -2',{cache:'no-store'}).catch(function(){})}"
+ 620   1              "function freeUart(){lastHold=0;fetch('/uart_hold?sec=0',{cache:'no-store'}).catch(function(){}).t
+             -hen(function(){if(!held()&&fetchFlag)getPduData()})}"
+ 620   1              "async function thrBegin(){busy++;fetchFlag=false;holdUart();for(let i=0;i<8&&inflight;i++)await s
+             -leep(250)}"
+ 620   1              "function thrEnd(){busy--;if(busy<0)busy=0;if(!busy)fetchFlag=true}"
+ 620   1              "function dis(i,v){let x=document.getElementById(i);if(x)x.disabled=v}"
+ 620   1              "function lockAll(ex){uiLock=1;setCtl(false);dis('thr-sync',true);"
+ 620   1              "for(let n=1;n<=8;n++){dis('name-edit-'+n,true);dis('name-save-'+n,true);dis('radio-on-'+n,true);d
+             -is('radio-off-'+n,true);"
+ 620   1              "if(n!==ex){dis('thr-edit-'+n,true);dis('thr-btn-'+n,true)}}}"
+ 620   1              "function unlockAll(){uiLock=0;setCtl(true);dis('thr-sync',false);"
+ 620   1              "for(let n=1;n<=8;n++){dis('name-edit-'+n,false);dis('name-save-'+n,true);dis('radio-on-'+n,false)
+             -;dis('radio-off-'+n,false);dis('thr-edit-'+n,false);dis('thr-btn-'+n,true)}}"
+ 620   1              "function thrLock(n,lk){let a=document.getElementById('thr-min-'+n),z=document.getElementById('thr
+             --max-'+n),e=document.getElementById('thr-edit-'+n),b=document.getElementById('thr-btn-'+n);"
+ 620   1              "if(a)a.disabled=lk;if(z)z.disabled=lk;if(b)b.disabled=lk;if(e){e.disabled=false;e.textContent=lk?
+             -'Edit':'Cancel'}}\n");
+ 621   1          WEB_PUTS(pReq, "function editThr(n){let a=document.getElementById('thr-min-'+n),z=document.getElementB
+             -yId('thr-max-'+n),m=document.getElementById('thr-msg-'+n);"
+ 635   1              "if(a&&!a.disabled){thrCancel(n);return}"
+ 635   1              "if(!thrLoaded||busy||uiLock||!fetchFlag)return;"
+ 635   1              "for(let k=1;k<=8;k++){if(holds['n'+k])nameCancel(k);if(holds['r'+k]){clearTimeout(rT[k]);radioRev
+             -ert(k)}}"
+ 635   1              "lockAll(n);thrLock(n,false);if(a&&z)thrOrig[n]=[a.value,z.value];"
+ 635   1              "if(m){m.className='thr-msg';m.textContent='Editing: cancels after 10 s without changes'}"
+ 635   1              "lastHold=0;thrTouch(n);if(a)a.focus()}"
+ 635   1              "function thrFlags(mask){for(let n=1;n<=8;n++){let f=document.getElementById('thr-flag-'+n);if(f)f
+             -.className='thr-flag'+(((mask>>(n-1))&1)?' on':'')}}"
+ 635   1              "async function thrCmd(url,ok,ms,el,lab){try{await fetch(url,{cache:'no-store'})}catch(e){return '
+             -'}"
+ 635   1              "let t0=Date.now(),s='';"
+ 635   1              "while(Date.now()-t0<ms){await sleep(Math.min(300,ms-(Date.now()-t0)));s='';"
+ 635   1              "if(el)el.textContent=lab+' '+((Date.now()-t0)/1000).toFixed(1)+' s';"
+ 635   1              "try{let q=await fetch('/get_threshold_result',{cache:'no-store'});if(!q.ok)continue;s=(await q.te
+             -xt()).trim()}catch(e){continue}"
+ 635   1              "if(!s||s==='{}')continue;lastThr=s;"
+ 635   1              "if(s.indexOf(ok)>=0||s.indexOf('FAIL')>=0||s.indexOf('ERR')>=0||s.indexOf('TIMEOUT')>=0)return s}
+             -return ''}\n");
+ 636   1          /* [UI3][FIXED TIME] ONE button, ONE job at a time, about 5 s for the MCU1 part:
+ 637   1             Step 1  send P:n MIN MAX      -> wait up to 2 s for PENDING
+ 638   1             Step 2  send SAVE             -> wait up to 2 s for SAVE OK
+ 639   1             Check   only when a reply was missing: ONE read-back (THR_GET, up to 1 s). It counts when it
+ 640   1                     shows the same MIN/MAX and U = 0.
+ 641   1             No automatic retry. Not confirmed -> "press Apply again" (the edit stays open).
+ 642   1             After success: 1 s quiet, then the flash copy (UART quiet), then the page is unlocked. */
+ 643   1          WEB_PUTS(pReq, "async function readThr1(n,ms){try{await fetch('/get_threshold_result?get='+n,{cache:'n
+             -o-store'})}catch(e){return null}"
+ 649   1              "let t0=Date.now();"
+C51 COMPILER V9.60.0.0   WEB_SYSLOGBUF                                                     11/24/2026 11:32:01 PAGE 13  
+
+ 649   1              "while(Date.now()-t0<ms){await sleep(250);let s='';"
+ 649   1              "try{let q=await fetch('/get_threshold_result',{cache:'no-store'});if(!q.ok)continue;s=(await q.te
+             -xt()).trim()}catch(e){continue}"
+ 649   1              "if(!s||s==='{}')continue;let o;try{o=JSON.parse(s)}catch(e){continue}"
+ 649   1              "if(o.T===n&&o.R===1)return o}return null}"
+ 649   1              "function thrSame(r,lo,hi){return !!r&&!r.E&&r.V===1&&r.MIN===lo&&r.MAX===hi}\n");
+ 650   1          WEB_PUTS(pReq, "async function applyThr(n){let a=document.getElementById('thr-min-'+n),z=document.getE
+             -lementById('thr-max-'+n),b=document.getElementById('thr-btn-'+n),m=document.getElementById('thr-msg-'+n),f=document.getE
+             -lementById('thr-flag-'+n),e=document.getElementById('thr-edit-'+n);"
+ 672   1              "if(!a||!z||!b||!m||b.disabled||busy)return;let lo=Math.round(parseFloat(a.value)),hi=Math.round(p
+             -arseFloat(z.value));"
+ 672   1              "if(isNaN(lo)||isNaN(hi)||lo<0||hi>3000||lo>=hi){m.className='thr-msg err';m.textContent='MIN must
+             - be below MAX (0 - 3000 W)';thrTouch(n);return}"
+ 672   1              "clearTimeout(tT[n]);a.disabled=true;z.disabled=true;b.disabled=true;if(e)e.disabled=true;b.textCo
+             -ntent='Waiting...';m.className='thr-msg';lastThr='';"
+ 672   1              "await thrBegin();"
+ 672   1              "let T0=Date.now(),fin=false,t1='',t2='',r=null,sec=function(){return ((Date.now()-T0)/1000).toFix
+             -ed(1)};"
+ 672   1              "try{"
+ 672   1              "m.textContent='Step 1/2: sending to MCU1...';"
+ 672   1              "t1=await thrCmd(`/set_threshold?port=${n}&min=${lo}&max=${hi}`,'PENDING',2000,m,'Step 1/2: waitin
+             -g for MCU1');"
+ 672   1              "if(t1&&t1.indexOf('PENDING')<0){m.className='thr-msg err';m.textContent='MCU1 refused: '+t1.slice
+             -(0,50)+' - press Apply again';thrLock(n,false);thrTouch(n);return}"
+ 672   1              "if(f)f.className='thr-flag on';"
+ 672   1              "t2=await thrCmd('/save_threshold','SAVE OK',2000,m,'Step 2/2: saving in MCU1');"
+ 672   1              "if(t2&&t2.indexOf('SAVE OK')<0){m.className='thr-msg err';m.textContent='Applied in MCU1 but save
+             - failed: '+t2.slice(0,50)+' - press Apply again';thrLock(n,false);thrTouch(n);return}"
+ 672   1              "let good=(t1.indexOf('PENDING')>=0&&t2.indexOf('SAVE OK')>=0);"
+ 672   1              "if(!good){m.textContent='Checking MCU1...';r=await readThr1(n,Math.min(1000,Math.max(600,5000-(Da
+             -te.now()-T0))));good=thrSame(r,lo,hi)&&!r.U}"
+ 672   1              "if(!good){m.className='thr-msg err';m.textContent='Not confirmed by MCU1 after '+sec()+' s - pres
+             -s Apply again';thrLock(n,false);thrTouch(n);return}"
+ 672   1              "fin=true;thrFlags(0);thrLock(n,true);dis('thr-edit-'+n,true);release('t'+n);"
+ 672   1              "m.className='thr-msg';m.textContent='Applied and saved ('+sec()+' s)';"
+ 672   1              "await sleep(1000);let fk=await thrStore(n,lo,hi);"
+ 672   1              "if(!fk){m.className='thr-msg err';m.textContent='Saved in MCU1, flash copy failed'}"
+ 672   1              "unlockAll()}"
+ 672   1              "catch(x){m.className='thr-msg err';m.textContent='Error: '+x.message+' - press Apply again';thrLo
+             -ck(n,false);thrTouch(n)}"
+ 672   1              "finally{b.innerHTML='Apply &amp; Save';thrEnd();if(fin)freeUart()}}\n");
+ 673   1          /* flash copy + manual sync. The page already shows the flash values; Sync reads
+ 674   1             every outlet from MCU1 (one request per outlet, E != 0 = damaged -> asked again,
+ 675   1             3 tries). Flash is written only AFTER all 8 reads, one outlet at a time.
+ 676   1             E bits: 1 T, 2 MIN, 4 MAX, 8 U, 16 V, 32 no closing brace. */
+ 677   1          WEB_PUTS(pReq, "function thrShow(n,j){let mn=document.getElementById('thr-min-'+n),mx=document.getElem
+             -entById('thr-max-'+n),f=document.getElementById('thr-flag-'+n),"
+ 681   1              "vk=(j.V===1)||(j.E&16);"
+ 681   1              "if(mn)mn.value=(vk&&!(j.E&2))?j.MIN:'';if(mx)mx.value=(vk&&!(j.E&4))?j.MAX:'';"
+ 681   1              "if(f)f.className='thr-flag'+((j.U&&!(j.E&8))?' on':'')}"
+ 681   1              "async function thrStore(n,lo,hi){try{let r=await fetch(`/set_pdu_name?port=${n}&min=${lo}&max=${h
+             -i}`,{cache:'no-store'});return (await r.text()).trim()==='OK'}catch(e){return false}}\n");
+ 682   1          WEB_PUTS(pReq, "async function syncThr(){let b=document.getElementById('thr-sync'),t=document.getEleme
+             -ntById('thr-sync-txt'),msg=document.getElementById('thr-save-msg'),dmg=[],got=[],bad=[];"
+ 700   1              "if(!b||b.disabled||uiLock||busy)return;lockAll(0);if(msg){msg.className='thr-msg';msg.textContent
+             -=''}"
+ 700   1              "await thrBegin();"
+ 700   1              "try{for(let n=1;n<=8;n++){let best=null;if(t)t.textContent='Reading '+n+'/8';"
+ 700   1              "for(let k=0;k<3;k++){"
+ 700   1              "try{await fetch('/get_threshold_result?get='+n,{cache:'no-store'})}catch(e){await sleep(200);cont
+             -inue}"
+ 700   1              "let j=null;"
+C51 COMPILER V9.60.0.0   WEB_SYSLOGBUF                                                     11/24/2026 11:32:01 PAGE 14  
+
+ 700   1              "for(let i=0;i<5&&!j;i++){await sleep(500);let s='';"
+ 700   1              "try{let q=await fetch('/get_threshold_result',{cache:'no-store'});if(!q.ok)continue;s=(await q.te
+             -xt()).trim()}catch(e){continue}"
+ 700   1              "if(!s||s==='{}')continue;let o;try{o=JSON.parse(s)}catch(e){continue}"
+ 700   1              "if(o.T===n&&o.R===1)j=o}"
+ 700   1              "if(j){best=j;if(!j.E)break}}"
+ 700   1              "if(!best)throw new Error('outlet '+n+' no reply');"
+ 700   1              "thrShow(n,best);if(!best.E&&best.V)got.push([n,best.MIN,best.MAX]);else dmg.push(n)}"
+ 700   1              "if(t)t.textContent='Saving to flash';await sleep(1500);"
+ 700   1              "for(let q=0;q<got.length;q++){let ok=await thrStore(got[q][0],got[q][1],got[q][2]);if(!ok)bad.pus
+             -h(got[q][0]);await sleep(300)}"
+ 700   1              "if(msg){if(dmg.length||bad.length){msg.className='thr-msg err';msg.textContent=(dmg.length?('Outl
+             -et '+dmg.join(',')+': not stored (no value in MCU1 or damaged reply). '):'')+(bad.length?('Outlet '+bad.join(',')+': fla
+             -sh write failed'):'')}else{msg.textContent='Synced and saved to flash'}}}"
+ 700   1              "catch(e){if(msg){msg.className='thr-msg err';msg.textContent='Sync failed: '+e.message}}"
+ 700   1              "finally{if(t)t.textContent='Sync from MCU1';thrEnd();unlockAll();freeUart()}}\n");
+ 701   1          /* Outlet Apply / All ON / All OFF are enabled as soon as the first status line is in
+ 702   1             (or after the first polls at the latest). */
+ 703   1          WEB_PUTS(pReq, "function setCtl(on){if(on&&uiLock)return;let a=document.getElementById('all-on-btn'),f
+             -=document.getElementById('all-off-btn');"
+ 706   1              "if(a)a.disabled=!on;if(f)f.disabled=!on;for(let n=1;n<=8;n++){let b=document.getElementById('appl
+             -y-btn-'+n);if(b)b.disabled=!on}}"
+ 706   1              "async function bootStatus(){try{if(window.schedBoot)await window.schedBoot()}catch(e){}for(let i=
+             -0;i<8&&fetchFlag&&!held();i++){await getPduData();await sleep(400)}setCtl(true);startTimer()}"
+ 706   1              "document.addEventListener('DOMContentLoaded',function(){bootStatus()});\n");
+ 707   1          /* [ALL] ALL ON / ALL OFF: send the command, then refresh the status a few times
+ 708   1             (ALL ON takes about 7 s because MCU1 switches the relays on one by one) */
+ 709   1          WEB_PUTS(pReq, "async function allSet(on){setCtl(false);fetchFlag=false;"
+ 713   1              "for(let n=1;n<=8;n++){clearTimeout(rT[n]);release('r'+n);let rm=document.getElementById('relay-ms
+             -g-'+n);if(rm)rm.textContent=''}"
+ 713   1              "try{await fetch(on?'/set_all_on':'/set_all_off',{cache:'no-store'})}catch(e){console.error('all:'
+             -,e)}"
+ 713   1              "let n=on?9:3;for(let i=0;i<n;i++){await new Promise(r=>setTimeout(r,3000));await getPduData()}"
+ 713   1              "fetchFlag=true;setCtl(true)}\n");
+ 714   1          WEB_PUTS(pReq, "</script>\n");
+ 715   1      
+ 716   1          WEB_PUTS(pReq, "<body><div class=\"container\"><div class=\"header\">"
+ 720   1              "<div class=\"page-title\"><span class=\"ico\">&#9889;</span>PDU Rack 8 &mdash; Control Panel</div
+             ->"
+ 720   1              "<div class=\"header-right\">"
+ 720   1              "<span class=\"header-item\"><span class=\"label\">INPUT VOLTAGE</span><b id=\"voltageDisplay\">0.
+             -0V</b></span>"
+ 720   1              "<span class=\"header-item\"><span class=\"label\">TOTAL POWER</span><b id=\"currentDisplay\">00.0
+             -0 W</b></span>");
+ 721   1          /* [ALL] ALL ON / ALL OFF buttons */
+ 722   1          WEB_PUTS(pReq, "<span class=\"header-item\"><button id=\"all-on-btn\" class=\"all-on\" onclick=\"allSe
+             -t(1)\" disabled>All ON</button></span>"
+ 723   1              "<span class=\"header-item\"><button id=\"all-off-btn\" class=\"all-off\" onclick=\"if(confirm('Tu
+             -rn ALL outlets OFF?'))allSet(0)\" disabled>All OFF</button></span>");
+ 724   1          /* idle Sync button + message line (thresholds are already filled in from flash) */
+ 725   1          WEB_PUTS(pReq, "</div></div><div class=\"thr-save-bar\"><span id=\"thr-save-msg\" class=\"thr-msg\"></
+             -span><button id=\"thr-sync\" class=\"thr-sync\" onclick=\"syncThr()\" title=\"Read the thresholds from MCU1 and store th
+             -em in flash\"><span id=\"thr-sync-txt\">Sync from MCU1</span></button></div><div class=\"port-grid\">\n");
+ 726   1          for (port = 1; port <= 8; port++) {
+ 727   2              uint16 mn = 0, mx = 0;
+ 728   2              uint8  have;
+ 729   2      
+ 730   2              /* split into small calls (each < 256 bytes after expansion) and pass
+ 731   2               * the exact number of %d arguments */
+ 732   2      
+ 733   2              /* card header: label, status, power, socket icon */
+ 734   2              WEB_PRINTF(pReq, "<div id=\"port-item-%d\" class=\"port-item off-gray\"><div class=\"port-top\"><d
+C51 COMPILER V9.60.0.0   WEB_SYSLOGBUF                                                     11/24/2026 11:32:01 PAGE 15  
+
+             -iv class=\"port-info\">", port);
+ 735   2              WEB_PRINTF(pReq, "<div class=\"port-label\">Outlet %d</div>", port);
+ 736   2              WEB_PRINTF(pReq, "<div id=\"port-status-%d\" class=\"port-status off\">OFF</div>", port);
+ 737   2              /* [NOCUR] Current line hidden on request (the JS skips it because the element is missing)
+ 738   2              WEB_PRINTF(pReq, "<div class=\"port-current\">Current: <span id=\"current-display-%d\" class=\"cur
+             -rent-value\">0.00A</span></div>", port);
+ 739   2              */
+ 740   2              /* [PWR] per-outlet power line */
+ 741   2              WEB_PRINTF(pReq, "<div class=\"port-current\"><span class=\"t-pwr\">Power:</span> <span id=\"power
+             --display-%d\" class=\"current-value\">00.00 W</span></div>", port);
+ 742   2              WEB_PRINTF(pReq, "</div><div id=\"socket-%d\" class=\"socket-icon off\" data-state=\"off\">", port
+             -);
+ 743   2              WEB_PUTS(pReq, "<svg viewBox=\"0 0 120 120\">" "<rect class=\"outline fill\" x=\"5\" y=\"5\" width
+             -=\"90\" height=\"90\" rx=\"15\" ry=\"15\"/>" "<rect class=\"pins\" x=\"43\" y=\"10\" width=\"14\" height=\"30\" rx=\"3\"
+             -/>" "<rect class=\"pins\" x=\"20\" y=\"58\" width=\"16\" height=\"28\" rx=\"3\"/>" "<rect class=\"pins\" x=\"64\" y=\"58
+             -\" width=\"16\" height=\"28\" rx=\"3\"/>" "</svg></div></div>");
+ 744   2      
+ 745   2              /* BLOCK 1: relay - ON / OFF and Apply side by side */
+ 746   2              WEB_PUTS(pReq, "<div class=\"blk\"><div class=\"blk-t t-relay\">Relay</div><div class=\"port-contr
+             -ols\">");
+ 747   2              WEB_PRINTF(pReq, "<label><input type=\"radio\" name=\"port-%d-state\" id=\"radio-on-%d\" value=\"1
+             -\" onchange=\"radioTouch(%d)\"> <span>ON</span></label>", port, port, port);
+ 748   2              WEB_PRINTF(pReq, "<label><input type=\"radio\" name=\"port-%d-state\" id=\"radio-off-%d\" value=\"
+             -0\" onchange=\"radioTouch(%d)\" checked> <span>OFF</span></label>", port, port, port);
+ 749   2              WEB_PRINTF(pReq, "<button id=\"apply-btn-%d\" class=\"port-apply off-state\" onclick=\"applyPort(%
+             -d)\" disabled>Apply</button></div>", port, port);
+ 750   2              WEB_PRINTF(pReq, "<div id=\"relay-msg-%d\" class=\"thr-msg\"></div></div>", port);
+ 751   2      
+ 752   2              /* BLOCK 2: name (from flash) - 32 character box, small Edit + wide Save */
+ 753   2              WEB_PUTS(pReq, "<div class=\"blk\"><div class=\"blk-t t-name\">Name (max 32 characters)</div>");
+ 754   2              WEB_PRINTF(pReq, "<input id=\"port-name-%d\" class=\"port-name\" type=\"text\" maxlength=\"32\" pl
+             -aceholder=\"Name (max 32 chars)\" oninput=\"nameTouch(%d)\" disabled value=\"", port, port);
+ 755   2              pdu_html_attr(pReq, (const char *)pdu_names[port - 1]);
+ 756   2              WEB_PUTS(pReq, "\">");
+ 757   2              WEB_PRINTF(pReq, "<div class=\"name-actions\"><button type=\"button\" id=\"name-edit-%d\" class=\"
+             -name-btn\" onclick=\"editPortName(%d)\">Edit</button>", port, port);
+ 758   2              WEB_PRINTF(pReq, "<button type=\"button\" id=\"name-save-%d\" class=\"name-btn save\" onclick=\"sa
+             -vePortName(%d)\" disabled>Save</button></div></div>", port, port);
+ 759   2      
+ 760   2              /* BLOCK 3: threshold (from flash) - whole watts 0..3000, small Edit + wide Apply & Save */
+ 761   2              have = (sal_flash_pdu_thr_get((uint8)port, &mn, &mx) == SAL_ERR_SUCCESS) ? 1 : 0;
+ 762   2              WEB_PUTS(pReq, "<div class=\"blk\"><div class=\"blk-t t-thr\">Threshold (W)</div>");
+ 763   2              WEB_PRINTF(pReq, "<div class=\"thr-row\"><label>Min<input id=\"thr-min-%d\" type=\"number\" step=\
+             -"1\" min=\"0\" max=\"3000\" placeholder=\"&mdash;\" oninput=\"thrTouch(%d)\" disabled", port, port);
+ 764   2              if (have) WEB_PRINTF(pReq, " value=\"%d\"", (int)mn);
+ 765   2              WEB_PUTS(pReq, "></label>");
+ 766   2              WEB_PRINTF(pReq, "<label>Max<input id=\"thr-max-%d\" type=\"number\" step=\"1\" min=\"0\" max=\"30
+             -00\" placeholder=\"&mdash;\" oninput=\"thrTouch(%d)\" disabled", port, port);
+ 767   2              if (have) WEB_PRINTF(pReq, " value=\"%d\"", (int)mx);
+ 768   2              WEB_PUTS(pReq, "></label></div>");
+ 769   2              WEB_PRINTF(pReq, "<div class=\"thr-btns\"><button id=\"thr-edit-%d\" class=\"thr-edit\" onclick=\"
+             -editThr(%d)\">Edit</button>", port, port);
+ 770   2              WEB_PRINTF(pReq, "<button id=\"thr-btn-%d\" class=\"thr-apply\" onclick=\"applyThr(%d)\" disabled>
+             -Apply &amp; Save</button></div>", port, port);
+ 771   2              WEB_PRINTF(pReq, "<div id=\"thr-msg-%d\" class=\"thr-msg\"></div><span id=\"thr-flag-%d\" class=\"
+             -thr-flag\">UNSAVED</span></div></div>\n", port, port);
+ 772   2          }
+ 773   1          WEB_PUTS(pReq, "</div></div>\n");
+ 774   1      
+ 775   1          /* [SCHED] Per-outlet schedule on every outlet card.
+ 776   1             Reads /get_rtc_time (about 5 s after load, then every 60 s) and shows for each outlet:
+ 777   1               ON  hh:mm  in dark green
+C51 COMPILER V9.60.0.0   WEB_SYSLOGBUF                                                     11/24/2026 11:32:01 PAGE 16  
+
+ 778   1               OFF hh:mm  in dark red
+ 779   1             The reply carries  "ON":[8]  and  "OFF":[8]  (one value per outlet):
+ 780   1               value 0 = not set / cancelled, else 1 + HH*60 + MM.
+ 781   1             Why only every 60 s: /get_rtc_time clears the status poll flag and the status
+ 782   1             request clears the clock flag, so a slow refresh keeps the dashboard status
+ 783   1             updates from being starved.
+ 784   1             No % character below, so it is safe inside WEB_PUTS. */
+ 785   1          WEB_PUTS(pReq,
+ 827   1              "<style>"
+ 827   1              ".sch{margin-top:8px;font-size:13px;font-weight:700;line-height:1.6}"
+ 827   1              ".sch b{display:block;font-size:12px;letter-spacing:.5px;text-transform:uppercase;color:#111;font-
+             -weight:800;margin-bottom:3px}"
+ 827   1              ".sch div{white-space:nowrap}"
+ 827   1              ".sch .on{color:#14532d;font-weight:800}"
+ 827   1              ".sch .off{color:#991b1b;font-weight:800}"
+ 827   1              ".sch .nl{color:var(--txtdim);font-weight:400}"
+ 827   1              "</style>"
+ 827   1              "<script>"
+ 827   1              "(function(){"
+ 827   1              "var tries=0,drawn=0;"
+ 827   1              "function p2(n){return (n<10?'0':'')+n}"
+ 827   1              "function tm(v){var x=v-1;return p2(Math.floor(x/60))+':'+p2(x%60)}"
+ 827   1              "function okArr(a){if(!a||a.length!=8)return false;for(var i=0;i<8;i++)if(!(a[i]>=0&&a[i]<=1440))r
+             -eturn false;return true}"
+ 827   1              "function ok(j){return !!j&&okArr(j.ON)&&okArr(j.OFF)}"
+ 827   1              "function draw(j){"
+ 827   1              "var n,inp,box,d,on,off,h;drawn=1;"
+ 827   1              "for(n=1;n<=8;n++){"
+ 827   1              "inp=document.getElementById('port-status-'+n);if(!inp)continue;"
+ 827   1              "box=inp.parentNode;d=document.getElementById('sch-'+n);"
+ 827   1              "if(!d){d=document.createElement('div');d.id='sch-'+n;box.appendChild(d)}"
+ 827   1              "on=j.ON[n-1];off=j.OFF[n-1];"
+ 827   1              "d.className='sch';"
+ 827   1              "h='<b>Schedule</b>';"
+ 827   1              "h+=(on>0)?'<div class=on>ON &nbsp;'+tm(on)+'</div>':'<div class=nl>ON &nbsp;not set</div>';"
+ 827   1              "h+=(off>0)?'<div class=off>OFF '+tm(off)+'</div>':'<div class=nl>OFF not set</div>';"
+ 827   1              "d.innerHTML=h;"
+ 827   1              "}"
+ 827   1              "}"
+ 827   1              "function get(){return fetch('/get_rtc_time',{cache:'no-store'}).then(function(r){if(!r.ok)throw 0
+             -;return r.json();});}"
+ 827   1              /* first load: runs BEFORE the status polling starts (bootStatus waits for it), because a
+ 827   1                 status request switches the MCU2 clock polling off again */
+ 827   1              "window.schedBoot=function(){var k=0;"
+ 827   1              "function step(){return get().then(function(j){if(!ok(j))throw 0;draw(j)})"
+ 827   1              ".catch(function(){if(++k<6)return new Promise(function(r){setTimeout(r,700)}).then(step)})}"
+ 827   1              "return step()};"
+ 827   1              "function load(){if(typeof held==='function'&&(held()||busy||!fetchFlag)){setTimeout(load,5000);re
+             -turn}"
+ 827   1              "get().then(function(j){if(!ok(j))throw 0;tries=0;draw(j);setTimeout(load,60000)})"
+ 827   1              ".catch(function(){if(++tries<10)setTimeout(load,2000);else{tries=0;setTimeout(load,60000)}})}"
+ 827   1              "setTimeout(function(){if(drawn)setTimeout(load,55000);else load()},5000);"
+ 827   1              "})();"
+ 827   1              "</script>");
+ 828   1      
+ 829   1          WEB_PUTS(pReq, "</body></html>\n");
+ 830   1          WEB_END(pReq);
+ 831   1          return SUCCESS;
+ 832   1      }
+ 833          
+ 834          /* ==================================================================
+ 835           *  [ALL] ALL ON / ALL OFF handlers
+C51 COMPILER V9.60.0.0   WEB_SYSLOGBUF                                                     11/24/2026 11:32:01 PAGE 17  
+
+ 836           *  GET /set_all_on   -> printf("ALL_ON")  -> MCU2 -> "set-all:255" -> MCU1
+ 837           *                       (MCU1 turns the relays on one by one, 1 s apart)
+ 838           *  GET /set_all_off  -> printf("ALL_OFF") -> MCU2 -> "set-all:0"   -> MCU1
+ 839           *                       (MCU1 turns all relays off at once)
+ 840           *  Defined HERE (not in web_user.c): do not define them twice.
+ 841           *  The routes are in html_api.c (GET section).
+ 842           * ================================================================== */
+ 843          extern void uart_cmd_arm(uint8 sec);
+ 844          
+ 845          int32 set_all_on_handler(struct http_request_s *pReq)
+ 846          {
+ 847   1          uart_cmd_arm(1);
+ 848   1          printf("ALL_ON\r\n");
+ 849   1          WEB_BEGIN(pReq);
+ 850   1          WEB_STATUS(pReq, HTTP_STATUS_OK);
+ 851   1          WEB_HEADER(pReq, "Content-Type: application/json");
+ 852   1          WEB_HEADER(pReq, "Cache-Control: no-cache");
+ 853   1          WEB_PUTS(pReq, "{\"status\":\"sent\",\"all\":1}");
+ 854   1          WEB_END(pReq);
+ 855   1          return SUCCESS;
+ 856   1      }
+ 857          
+ 858          int32 set_all_off_handler(struct http_request_s *pReq)
+ 859          {
+ 860   1          uart_cmd_arm(1);
+ 861   1          printf("ALL_OFF\r\n");
+ 862   1          WEB_BEGIN(pReq);
+ 863   1          WEB_STATUS(pReq, HTTP_STATUS_OK);
+ 864   1          WEB_HEADER(pReq, "Content-Type: application/json");
+ 865   1          WEB_HEADER(pReq, "Cache-Control: no-cache");
+ 866   1          WEB_PUTS(pReq, "{\"status\":\"sent\",\"all\":0}");
+ 867   1          WEB_END(pReq);
+ 868   1          return SUCCESS;
+ 869   1      }
+ 870          
+ 871          int32 get_pdu_names(struct http_request_s *pReq)
+ 872          {
+ 873   1          int i;
+ 874   1      
+ 875   1          /* Reload from non-volatile Flash whenever the browser requests names. */
+ 876   1          if (sal_flash_pdu_names_get((uint8 far *)pdu_names) != SAL_ERR_SUCCESS)
+ 877   1              memset(pdu_names, 0, sizeof(pdu_names));
+ 878   1      
+ 879   1          WEB_BEGIN(pReq); WEB_STATUS(pReq, HTTP_STATUS_OK);
+ 880   1          WEB_HEADER(pReq, "Content-Type: application/json");
+ 881   1          WEB_HEADER(pReq, "Cache-Control: no-cache");
+ 882   1          WEB_PUTS(pReq, "{\"n\":[");
+ 883   1          for(i = 0; i < PDU_NUM_PORTS; i++)
+ 884   1          {
+ 885   2              if(i) WEB_PUTS(pReq, ",");
+ 886   2              pdu_json_write_string(pReq, (const char *)pdu_names[i]);
+ 887   2          }
+ 888   1          WEB_PUTS(pReq, "]}"); WEB_END(pReq); return SUCCESS;
+ 889   1      }
+ 890          
+ 891          /*
+ 892           *  GET /set_pdu_name?port=n&name=...        -> save the outlet name (flash)
+ 893           *  GET /set_pdu_name?port=n&min=x&max=y     -> save the outlet threshold (flash)
+ 894           *  (the threshold form reuses this route, so html_api.c needs no new route)
+ 895           */
+ 896          int32 set_pdu_name(struct http_request_s *pReq)
+ 897          {
+C51 COMPILER V9.60.0.0   WEB_SYSLOGBUF                                                     11/24/2026 11:32:01 PAGE 18  
+
+ 898   1          char port_buf[8] = {0}, name_enc[128] = {0};
+ 899   1          char name_dec[PDU_NAME_MAX_LEN + 1] = {0};
+ 900   1          char old_name[PDU_NAME_MAX_LEN + 1] = {0};
+ 901   1          int port = 0, i, save_ok = 0, has_name = 0, tmin = -1, tmax = -1;
+ 902   1      
+ 903   1          if(pdu_get_query_str(pReq, "port", port_buf, sizeof(port_buf)))
+ 904   1              port = atoi(port_buf);
+ 905   1      
+ 906   1          if(pdu_get_query_str(pReq, "name", name_enc, sizeof(name_enc)))
+ 907   1          {
+ 908   2              pdu_url_decode(name_enc, name_dec, sizeof(name_dec));
+ 909   2              has_name = 1;
+ 910   2          }
+ 911   1      
+ 912   1          name_dec[PDU_NAME_MAX_LEN] = '\0';
+ 913   1      
+ 914   1          /* optional threshold pair (port_buf is reused, port is already parsed) */
+ 915   1          if(pdu_get_query_str(pReq, "min", port_buf, sizeof(port_buf))) tmin = atoi(port_buf);
+ 916   1          if(pdu_get_query_str(pReq, "max", port_buf, sizeof(port_buf))) tmax = atoi(port_buf);
+ 917   1      
+ 918   1          WEB_BEGIN(pReq); WEB_STATUS(pReq, HTTP_STATUS_OK);
+ 919   1          WEB_HEADER(pReq, "Content-Type: text/plain");
+ 920   1          WEB_HEADER(pReq, "Cache-Control: no-cache");
+ 921   1      
+ 922   1          if(port >= 1 && port <= PDU_NUM_PORTS)
+ 923   1          {
+ 924   2              if(has_name)
+ 925   2              {
+ 926   3                  /* Keep old RAM value so a failed Flash save does not show false success. */
+ 927   3                  for(i = 0; i <= PDU_NAME_MAX_LEN; i++)
+ 928   3                      old_name[i] = pdu_names[port - 1][i];
+ 929   3      
+ 930   3                  for(i = 0; i <= PDU_NAME_MAX_LEN; i++)
+ 931   3                      pdu_names[port - 1][i] = name_dec[i];
+ 932   3      
+ 933   3                  if(sal_flash_pdu_names_set((uint8 far *)pdu_names) == SAL_ERR_SUCCESS)
+ 934   3                      save_ok = 1;
+ 935   3                  else
+ 936   3                  {
+ 937   4                      for(i = 0; i <= PDU_NAME_MAX_LEN; i++)
+ 938   4                          pdu_names[port - 1][i] = old_name[i];
+ 939   4                  }
+ 940   3              }
+ 941   2              else if(tmin >= 0 && tmax >= 0)
+ 942   2              {
+ 943   3                  save_ok = pdu_thr_store(port, tmin, tmax);
+ 944   3              }
+ 945   2          }
+ 946   1      
+ 947   1          WEB_PUTS(pReq, save_ok ? "OK" : "ERR");
+ 948   1      
+ 949   1          WEB_END(pReq);
+ 950   1          return SUCCESS;
+ 951   1      }
+ 952          
+ 953          uint8 far Get_Response_RTC[176];   /* longest GET_RTC line = 165 chars + NUL (was 234: memory full, L107) 
+             -*/
+ 954          extern uint8 start_pdu_status;
+ 955          uint8 start_rtc_data = 0;
+ 956          /* Age of the stored RTC line, taken from the system seconds counter current_time
+ 957             (declared at the top of this file). No change in the 1-second tick is needed. */
+ 958          uint32 rtc_rx_time = 0;   /* current_time when the line arrived */
+C51 COMPILER V9.60.0.0   WEB_SYSLOGBUF                                                     11/24/2026 11:32:01 PAGE 19  
+
+ 959          uint8  rtc_have    = 0;   /* 1 = Get_Response_RTC holds a line */
+ 960          uint8 start_alarm_data = 0;
+ 961          
+ 962          /* current_time is 4 bytes on an 8-bit CPU: read it twice until both reads agree */
+ 963          static uint32 rtc_now(void)
+ 964          {
+ 965   1          uint32 a, b;
+ 966   1          do { a = current_time; b = current_time; } while (a != b);
+ 967   1          return a;
+ 968   1      }
+ 969          
+ 970          /* Called when a schedule is set or cancelled: the stored GET_RTC line is now old,
+ 971             so get_rtc_time() returns an empty body until MCU2 sends a fresh line. */
+ 972          void rtc_cache_invalidate(void)
+ 973          {
+ 974   1          rtc_have = 0;
+ 975   1      }
+ 976          
+ 977          //uint8 far Get_Response_ALARM[64];
+ 978          
+ 979          
+ 980          
+ 981          void Copy_RTC_DATA(uint8* tempData)
+ 982          {
+ 983   1          strncpy((char*)Get_Response_RTC, (char*)tempData, sizeof(Get_Response_RTC) - 1);
+ 984   1          Get_Response_RTC[sizeof(Get_Response_RTC) - 1] = '\0';
+ 985   1          rtc_rx_time = rtc_now();           /* remember when this line arrived */
+ 986   1          rtc_have = 1;
+ 987   1      }
+ 988          
+ 989          void Copy_Alarm_DATA(uint8* tempData)
+ 990          {
+ 991   1      //    strcpy((char*)Get_Response_ALARM, tempData);
+ 992   1      }
+*** WARNING C280 IN LINE 989 OF ..\src\web\web_syslogbuf.c: 'tempData': unreferenced local variable
+ 993          
+ 994          
+ 995          
+ 996          /* ============================================================
+ 997           * GET /get_rtc_time
+ 998           * Returns complete RTC data: current time + date + all alarms.
+ 999           * JSON keys are all uppercase.
+1000           * ============================================================ */
+1001          int32 get_rtc_time(struct http_request_s *pReq)
+1002          {
+1003   1          uint8  n;
+1004   1          uint32 age;
+1005   1      
+1006   1          start_pdu_status = 0;
+1007   1          start_rtc_data  = 1;
+1008   1      
+1009   1          WEB_BEGIN(pReq);
+1010   1          WEB_STATUS(pReq, HTTP_STATUS_OK);
+1011   1          WEB_HEADER(pReq, "Content-Type: application/json");
+1012   1          WEB_HEADER(pReq, "Cache-Control: no-cache");
+1013   1      
+1014   1          /* last good line, with  ,"AGE":n  added before the closing brace.
+1015   1             Nothing received yet -> empty body (the page ignores it).
+1016   1             The buffer is NOT wiped any more: AGE tells the page how old it is. */
+1017   1          n = (uint8)strlen((char *)Get_Response_RTC);
+1018   1          while (n > 0 && (Get_Response_RTC[n - 1] == '\r' || Get_Response_RTC[n - 1] == '\n')) n--;
+1019   1          if (rtc_have && n > 0 && Get_Response_RTC[n - 1] == '}')
+C51 COMPILER V9.60.0.0   WEB_SYSLOGBUF                                                     11/24/2026 11:32:01 PAGE 20  
+
+1020   1          {
+1021   2              age = rtc_now() - rtc_rx_time;           /* seconds since the line arrived */
+1022   2              if (age > 255) age = 255;
+1023   2              Get_Response_RTC[n - 1] = '\0';
+1024   2              WEB_PRINTF(pReq, "%s,\"AGE\":%d}", Get_Response_RTC, (uint16)age);
+1025   2              Get_Response_RTC[n - 1] = '}';          /* restore */
+1026   2          }
+1027   1          WEB_END(pReq);
+1028   1          return SUCCESS;
+1029   1      }
+1030          
+1031          
+1032          
+1033          /* ============================================================
+1034           * GET /get_alarms
+1035           * Returns all 3 alarm times only (JSON, uppercase keys).
+1036           * ============================================================ */
+1037          int32 get_alarms(struct http_request_s *pReq)
+1038          {
+1039   1          start_alarm_data = 1;
+1040   1          //printf("GET_ALARMS\r\n");
+1041   1          WEB_BEGIN(pReq);
+1042   1          WEB_STATUS(pReq, HTTP_STATUS_OK);
+1043   1          WEB_HEADER(pReq, "Content-Type: application/json");
+1044   1          WEB_HEADER(pReq, "Cache-Control: no-cache");
+1045   1          //strcpy(Get_Response_ALARM, "{\"A1H\":2,\"A1M\":45,\"A2H\":4,\"A2M\":24,\"A3H\":6,\"A3M\":36}");
+1046   1      //    WEB_PRINTF(pReq,"%s", Get_Response_ALARM);
+1047   1      
+1048   1          WEB_END(pReq);
+1049   1          return SUCCESS;
+1050   1      }
+1051          
+1052          /* ================================================================== *
+1053           *  parse_query_uint
+1054           *
+1055           *  Extract an integer query parameter from the raw request buffer.
+1056           *
+1057           *  The firmware stores the full HTTP request in pReq->pPath, e.g.:
+1058           *
+1059           *    "GET /set_rtc_time?H=12&M=12&S=12&D=12&MO=12&Y=2012 HTTP/1.1\r\n"
+1060           *    "Host: 192.168.1.1\r\n"
+1061           *    "Referer: http://192.168.1.1/vlan.cgi?page=set_rtc_data_alarm\r\n"
+1062           *    ...
+1063           *
+1064           *  So we must:
+1065           *    - start scanning right after the '?' in the request line
+1066           *    - stop at the first ' ', '\r' or '\n' (end of request line)
+1067           *    - never scan the headers (a '?' in Referer must not confuse us)
+1068           *
+1069           *  Exact-length key match, so "M" never matches "MO".
+1070           *  Returns 0 on success, -1 if not found or malformed.
+1071           * ================================================================== */
+1072          static int parse_query_uint(struct http_request_s *pReq,
+1073                                      const char *name,
+1074                                      int        *out)
+1075          {
+1076   1          const char *p;
+1077   1          const char *qs_end;
+1078   1          size_t      nlen;
+1079   1      
+1080   1          if (!pReq || !pReq->pPath || !name || !out) return -1;
+1081   1      
+C51 COMPILER V9.60.0.0   WEB_SYSLOGBUF                                                     11/24/2026 11:32:01 PAGE 21  
+
+1082   1          nlen = strlen(name);
+1083   1          if (nlen == 0) return -1;
+1084   1      
+1085   1          p = (const char *)pReq->pPath;
+1086   1      
+1087   1          /* advance to the first '?' = start of the query string */
+1088   1          while (*p && *p != '?' && *p != ' ' && *p != '\r' && *p != '\n')
+1089   1              p++;
+1090   1          if (*p != '?') return -1;
+1091   1          p++;                                   /* skip '?' */
+1092   1      
+1093   1          /* end of the request line: anything past this is headers */
+1094   1          qs_end = p;
+1095   1          while (*qs_end && *qs_end != ' ' && *qs_end != '\r' && *qs_end != '\n')
+1096   1              qs_end++;
+1097   1      
+1098   1          /* scan "key=value&key=value..." inside [p, qs_end) */
+1099   1          while (p < qs_end) {
+1100   2              const char *kstart = p;
+1101   2              const char *kend;
+1102   2              size_t      klen;
+1103   2              long        val    = 0;
+1104   2              int         sign   = 1;
+1105   2              int         digits = 0;
+1106   2      
+1107   2              /* key runs until '=' or '&' or end of query string */
+1108   2              while (p < qs_end && *p != '=' && *p != '&')
+1109   2                  p++;
+1110   2              kend = p;
+1111   2              klen = (size_t)(kend - kstart);
+1112   2      
+1113   2              if (p >= qs_end || *p != '=') {
+1114   3                  /* key with no '=': skip to next '&' */
+1115   3                  while (p < qs_end && *p != '&') p++;
+1116   3                  if (p < qs_end && *p == '&') p++;
+1117   3                  continue;
+1118   3              }
+1119   2              p++;                               /* skip '=' */
+1120   2      
+1121   2              if (klen == nlen && memcmp(kstart, name, nlen) == 0) {
+1122   3                  /* matched: parse the value */
+1123   3                  if (p < qs_end && *p == '-')      { sign = -1; p++; }
+1124   3                  else if (p < qs_end && *p == '+') { p++; }
+1125   3      
+1126   3                  while (p < qs_end && *p >= '0' && *p <= '9') {
+1127   4                      val = val * 10 + (*p - '0');
+1128   4                      p++;
+1129   4                      digits++;
+1130   4                  }
+1131   3      
+1132   3                  /* value must end at '&' or end of query string */
+1133   3                  if (p != qs_end && *p != '&')
+1134   3                      return -1;
+1135   3                  if (digits == 0)
+1136   3                      return -1;
+1137   3      
+1138   3                  *out = (int)(sign * val);
+1139   3                  return 0;
+1140   3              }
+1141   2      
+1142   2              /* wrong key: skip to next '&' */
+1143   2              while (p < qs_end && *p != '&') p++;
+C51 COMPILER V9.60.0.0   WEB_SYSLOGBUF                                                     11/24/2026 11:32:01 PAGE 22  
+
+1144   2              if (p < qs_end && *p == '&') p++;
+1145   2          }
+1146   1      
+1147   1          return -1;
+1148   1      }
+1149          
+1150          
+1151          /* ================================================================== *
+1152           *  set_rtc_time_handler
+1153           * ================================================================== */
+1154          int32 set_rtc_time_handler(struct http_request_s *pReq)
+1155          {
+1156   1          int H = -1, M = -1, S = -1, D = -1, MO = -1, Y = -1;
+1157   1          int ok = 0;
+1158   1      
+1159   1          if (parse_query_uint(pReq, "H",  &H)  != 0) H  = -1;
+1160   1          if (parse_query_uint(pReq, "M",  &M)  != 0) M  = -1;
+1161   1          if (parse_query_uint(pReq, "S",  &S)  != 0) S  = -1;
+1162   1          if (parse_query_uint(pReq, "D",  &D)  != 0) D  = -1;
+1163   1          if (parse_query_uint(pReq, "MO", &MO) != 0) MO = -1;
+1164   1          if (parse_query_uint(pReq, "Y",  &Y)  != 0) Y  = -1;
+1165   1      
+1166   1          printf("RTC set: %02d:%02d:%02d  %02d-%02d-%04d\r\n", H, M, S, D, MO, Y);
+1167   1      
+1168   1          if (H  >= 0   && H  <= 23 &&
+1169   1              M  >= 0   && M  <= 59 &&
+1170   1              S  >= 0   && S  <= 59 &&
+1171   1              D  >= 1   && D  <= 31 &&
+1172   1              MO >= 1   && MO <= 12 &&
+1173   1              Y  >= 2000 && Y <= 2099)
+1174   1          {
+1175   2              /* TODO: rtc_set_time(H, M, S); rtc_set_date(D, MO, Y); */
+1176   2              ok = 1;
+1177   2          }
+1178   1      
+1179   1          WEB_BEGIN(pReq);
+1180   1          WEB_STATUS(pReq, HTTP_STATUS_OK);
+1181   1          WEB_HEADER(pReq, "Content-Type: application/json");
+1182   1          WEB_HEADER(pReq, "Cache-Control: no-cache");
+1183   1      
+1184   1          if (ok)
+1185   1              WEB_PRINTF(pReq, "{\"STATUS\":\"OK\"}");
+1186   1          else
+1187   1              WEB_PRINTF(pReq, "{\"STATUS\":\"ERR\"}");
+1188   1      
+1189   1          WEB_END(pReq);
+1190   1          return SUCCESS;
+1191   1      }
+1192          
+1193          
+1194          
+1195          int32 set_alarm_handler(struct http_request_s *pReq, int alarm_idx)
+1196          {
+1197   1          int H = -1, M = -1, OUT = -1, ACT = -1;
+1198   1          int ok = 0;
+1199   1      
+1200   1          /* Extract variables safely using our direct query string parser */
+1201   1          if (parse_query_uint(pReq, "h",  &H)   != 0) H   = -1;
+1202   1          if (parse_query_uint(pReq, "m",  &M)   != 0) M   = -1;
+1203   1          if (parse_query_uint(pReq, "out", &OUT) != 0) OUT = -1;
+1204   1          if (parse_query_uint(pReq, "act", &ACT) != 0) ACT = -1;
+1205   1      
+C51 COMPILER V9.60.0.0   WEB_SYSLOGBUF                                                     11/24/2026 11:32:01 PAGE 23  
+
+1206   1          /* Validate ranges */
+1207   1          if (alarm_idx >= 1 && alarm_idx <= 8 &&
+1208   1              H   >= 0 && H   <= 23 &&
+1209   1              M   >= 0 && M   <= 59 &&
+1210   1              OUT >= 1 && OUT <= 8  &&
+1211   1              ACT >= 0 && ACT <= 1)
+1212   1          {
+1213   2              /* TODO: rtc_set_alarm(alarm_idx, H, M, OUT, ACT); */
+1214   2              
+1215   2            uart_cmd_arm(2);   /* keep GET_STATUS off the UART while this line goes out */
+1216   2            rtc_cache_invalidate();   /* old schedule data must not be shown any more */
+1217   2            printf("A:%d H:%02d M:%02d O:%d S:%d\r\n",alarm_idx,H,M,OUT,ACT);
+1218   2              ok = 1;
+1219   2          }
+1220   1          else
+1221   1          {
+1222   2              printf("ALARM %d FAILED: H=%d M=%d OUT=%d ACT=%d\r\n", 
+1223   2                     alarm_idx, H, M, OUT, ACT);
+1224   2          }
+1225   1      
+1226   1          WEB_BEGIN(pReq);
+1227   1          WEB_STATUS(pReq, HTTP_STATUS_OK);
+1228   1          WEB_HEADER(pReq, "Content-Type: application/json");
+1229   1          WEB_HEADER(pReq, "Cache-Control: no-cache");
+1230   1      
+1231   1          if (ok)
+1232   1              WEB_PRINTF(pReq,
+1233   1                  "{\"STATUS\":\"OK\",\"ALARM\":%d,\"H\":%d,\"M\":%d,\"OUT\":%d,\"ACT\":%d}",
+1234   1                  alarm_idx, H, M, OUT, ACT);
+1235   1          else
+1236   1              WEB_PRINTF(pReq,
+1237   1                  "{\"STATUS\":\"ERR\",\"ALARM\":%d}", alarm_idx);
+1238   1      
+1239   1          WEB_END(pReq);
+1240   1          return SUCCESS;
+1241   1      }
+1242          
+1243          
+1244          /* ================================================================== *
+1245           *  OPTIONAL threshold handlers (the page does not use them: it prints the
+1246           *  flash values itself and stores through /set_pdu_name?port&min&max).
+1247           *  Only needed if html_api.c already has routes for them; otherwise the
+1248           *  linker just reports them as uncalled (harmless warning).
+1249           *
+1250           *  GET /get_pdu_thr                      -> {"M":mask,"MIN":[x8],"MAX":[x8]}
+1251           *  GET /set_pdu_thr?port=n&min=x&max=y   -> OK / ERR
+1252           * ================================================================== */
+1253          int32 get_pdu_thr(struct http_request_s *pReq)
+1254          {
+1255   1          uint8  i;
+1256   1          uint16 cm, cx;
+1257   1          uint8  mask = 0;
+1258   1      
+1259   1          for (i = 1; i <= PDU_NUM_PORTS; i++)
+1260   1          {
+1261   2              if (sal_flash_pdu_thr_get(i, &cm, &cx) == SAL_ERR_SUCCESS) mask |= (uint8)(1 << (i - 1));
+1262   2          }
+1263   1      
+1264   1          WEB_BEGIN(pReq);
+1265   1          WEB_STATUS(pReq, HTTP_STATUS_OK);
+1266   1          WEB_HEADER(pReq, "Content-Type: application/json");
+1267   1          WEB_HEADER(pReq, "Cache-Control: no-cache");
+C51 COMPILER V9.60.0.0   WEB_SYSLOGBUF                                                     11/24/2026 11:32:01 PAGE 24  
+
+1268   1          WEB_PRINTF(pReq, "{\"M\":%d,\"MIN\":[", (uint16)mask);
+1269   1          for (i = 1; i <= PDU_NUM_PORTS; i++)
+1270   1          {
+1271   2              if (i > 1) WEB_PUTS(pReq, ",");
+1272   2              if (sal_flash_pdu_thr_get(i, &cm, &cx) != SAL_ERR_SUCCESS) cm = 0;
+1273   2              WEB_PRINTF(pReq, "%d", (uint16)cm);
+1274   2          }
+1275   1          WEB_PUTS(pReq, "],\"MAX\":[");
+1276   1          for (i = 1; i <= PDU_NUM_PORTS; i++)
+1277   1          {
+1278   2              if (i > 1) WEB_PUTS(pReq, ",");
+1279   2              if (sal_flash_pdu_thr_get(i, &cm, &cx) != SAL_ERR_SUCCESS) cx = 0;
+1280   2              WEB_PRINTF(pReq, "%d", (uint16)cx);
+1281   2          }
+1282   1          WEB_PUTS(pReq, "]}");
+1283   1          WEB_END(pReq);
+1284   1          return SUCCESS;
+1285   1      }
+1286          
+1287          int32 set_pdu_thr(struct http_request_s *pReq)
+1288          {
+1289   1          int port = -1, mn = -1, mx = -1;
+1290   1      
+1291   1          if (parse_query_uint(pReq, "port", &port) != 0) port = -1;
+1292   1          if (parse_query_uint(pReq, "min",  &mn)   != 0) mn   = -1;
+1293   1          if (parse_query_uint(pReq, "max",  &mx)   != 0) mx   = -1;
+1294   1      
+1295   1          WEB_BEGIN(pReq);
+1296   1          WEB_STATUS(pReq, HTTP_STATUS_OK);
+1297   1          WEB_HEADER(pReq, "Content-Type: text/plain");
+1298   1          WEB_HEADER(pReq, "Cache-Control: no-cache");
+1299   1          WEB_PUTS(pReq, pdu_thr_store(port, mn, mx) ? "OK" : "ERR");
+1300   1          WEB_END(pReq);
+1301   1          return SUCCESS;
+1302   1      }
+
+
+MODULE INFORMATION:   STATIC OVERLAYABLE
+   CODE SIZE        =  11348    ----
+   CONSTANT SIZE    =  29756    ----
+   XDATA SIZE       =    631     485
+   PDATA SIZE       =   ----    ----
+   DATA SIZE        =   ----    ----
+   IDATA SIZE       =   ----    ----
+   BIT SIZE         =   ----    ----
+   EDATA SIZE       =   ----    ----
+   HDATA SIZE       =    440    ----
+   XDATA CONST SIZE =   ----    ----
+   FAR CONST SIZE   =  29756    ----
+END OF MODULE INFORMATION.
+
+
+C51 COMPILATION COMPLETE.  1 WARNING(S),  0 ERROR(S)

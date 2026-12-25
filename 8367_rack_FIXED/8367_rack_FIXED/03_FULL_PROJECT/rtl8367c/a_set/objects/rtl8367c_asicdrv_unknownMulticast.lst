@@ -1,0 +1,292 @@
+C51 COMPILER V9.60.0.0   RTL8367C_ASICDRV_UNKNOWNMULTICAST                                 11/23/2026 10:59:49 PAGE 1   
+
+
+C51 COMPILER V9.60.0.0, COMPILATION OF MODULE RTL8367C_ASICDRV_UNKNOWNMULTICAST
+OBJECT MODULE PLACED IN .\objects\rtl8367c_asicdrv_unknownMulticast.obj
+COMPILER INVOKED BY: D:\Keil_v5\C51\BIN\C51.EXE ..\src\asicdrv\rtl8367c_asicdrv_unknownMulticast.c LARGE OMF2 OPTIMIZE(8
+                    -,SIZE) BROWSE INTVECTOR(0X1000) INCDIR(.\include;..\include;..\include\asicdrv;..\include\rtk_api;..\..\common\include;.
+                    -.\..\common\sal;..\..\common\include\sal;.\include\local;..\..\common\include\rtk_proto\rrcpv3;..\src\web) DEFINE(EMBEDD
+                    -ED_SUPPORT,RTK_API_LWPS,SAL_REPLACE,LWS_A_SET,EEE_ENABLE,FLASH_MODE_DUAL,DW8051_CLK_208,FLASH_2M,RTL8367C,INTERNAL_PRIOR
+                    -ITY,COMPATIBLE_82l,LWS_8G,SCAN_LED_MODE) VARBANKING DEBUG PRINT(.\objects\rtl8367c_asicdrv_unknownMulticast.lst) TABS(2)
+                    - OBJECT(.\objects\rtl8367c_asicdrv_unknownMulticast.obj)
+
+line level    source
+
+   1          /*
+   2           * Copyright (C) 2013 Realtek Semiconductor Corp.
+   3           * All Rights Reserved.
+   4           *
+   5           * This program is the proprietary software of Realtek Semiconductor
+   6           * Corporation and/or its licensors, and only be used, duplicated,
+   7           * modified or distributed under the authorized license from Realtek.
+   8           *
+   9           * ANY USE OF THE SOFTWARE OTHER THAN AS AUTHORIZED UNDER
+  10           * THIS LICENSE OR COPYRIGHT LAW IS PROHIBITED.
+  11           *
+  12           * $Revision: 76306 $
+  13           * $Date: 2017-03-08 15:13:58 +0800 (?Ÿæ?ä¸? 08 ä¸‰æ? 2017) $
+  14           *
+  15           * Purpose : RTL8367C switch high-level API for RTL8367C
+  16           * Feature : Unkown multicast related functions
+  17           *
+  18           */
+  19          #include <rtl8367c_asicdrv_unknownMulticast.h>
+  20          #if 0 //NOT used
+              /* Function Name:
+               *      rtl8367c_setAsicUnknownL2MulticastBehavior
+               * Description:
+               *      Set behavior of L2 multicast
+               * Input:
+               *      port    - Physical port number (0~7)
+               *      behave  - 0: flooding, 1: drop, 2: trap
+               * Output:
+               *      None
+               * Return:
+               *      RT_ERR_OK           - Success
+               *      RT_ERR_SMI          - SMI access error
+               *      RT_ERR_PORT_ID      - Invalid port number
+               *      RT_ERR_NOT_ALLOWED  - Invalid operation
+               * Note:
+               *      None
+               */
+              ret_t rtl8367c_setAsicUnknownL2MulticastBehavior(uint32 port, uint32 behave)
+              {
+                  ret_t retVal;
+              
+                  if(port >  RTL8367C_PORTIDMAX)
+                      return RT_ERR_PORT_ID;
+              
+                  if(behave >= L2_UNKOWN_MULTICAST_END)
+                      return RT_ERR_NOT_ALLOWED;
+                  if(port < 8)
+                  {
+                      retVal = rtl8367c_setAsicRegBits(RTL8367C_UNKNOWN_L2_MULTICAST_REG(port), RTL8367C_UNKNOWN_L2_MULT
+             -ICAST_MASK(port), behave);
+C51 COMPILER V9.60.0.0   RTL8367C_ASICDRV_UNKNOWNMULTICAST                                 11/23/2026 10:59:49 PAGE 2   
+
+                      if(retVal != RT_ERR_OK)
+                          return retVal;
+                  }
+                  else
+                  {
+                      retVal = rtl8367c_setAsicRegBits(RTL8367C_REG_UNKNOWN_L2_MULTICAST_CTRL1, 3 << ((port - 8) << 1), 
+             -behave);
+                      if(retVal != RT_ERR_OK)
+                          return retVal;
+                  }
+              
+                  return RT_ERR_OK;
+              }
+              /* Function Name:
+               *      rtl8367c_getAsicUnknownL2MulticastBehavior
+               * Description:
+               *      Get behavior of L2 multicast
+               * Input:
+               *      port    - Physical port number (0~7)
+               *      pBehave     - 0: flooding, 1: drop, 2: trap
+               * Output:
+               *      None
+               * Return:
+               *      RT_ERR_OK       - Success
+               *      RT_ERR_SMI      - SMI access error
+               *      RT_ERR_PORT_ID  - Invalid port number
+               * Note:
+               *      None
+               */
+              ret_t rtl8367c_getAsicUnknownL2MulticastBehavior(uint32 port, uint32 *pBehave)
+              {
+                  ret_t retVal;
+              
+                  if(port >  RTL8367C_PORTIDMAX)
+                      return RT_ERR_PORT_ID;
+              
+                  if(port < 8)
+                  {
+                      retVal = rtl8367c_getAsicRegBits(RTL8367C_UNKNOWN_L2_MULTICAST_REG(port), RTL8367C_UNKNOWN_L2_MULT
+             -ICAST_MASK(port), pBehave);
+                      if (retVal != RT_ERR_OK)
+                          return retVal;
+                  }
+                  else
+                  {
+                      retVal = rtl8367c_getAsicRegBits(RTL8367C_REG_UNKNOWN_L2_MULTICAST_CTRL1, 3 << ((port - 8) << 1), 
+             -pBehave);
+                      if (retVal != RT_ERR_OK)
+                          return retVal;
+                  }
+              
+                  return RT_ERR_OK;
+              }
+              #endif
+ 101          /* Function Name:
+ 102           *      rtl8367c_setAsicUnknownIPv4MulticastBehavior
+ 103           * Description:
+ 104           *      Set behavior of IPv4 multicast
+ 105           * Input:
+ 106           *      port    - Physical port number (0~7)
+ 107           *      behave  - 0: flooding, 1: drop, 2: trap
+ 108           * Output:
+C51 COMPILER V9.60.0.0   RTL8367C_ASICDRV_UNKNOWNMULTICAST                                 11/23/2026 10:59:49 PAGE 3   
+
+ 109           *      None
+ 110           * Return:
+ 111           *      RT_ERR_OK           - Success
+ 112           *      RT_ERR_SMI          - SMI access error
+ 113           *      RT_ERR_PORT_ID      - Invalid port number
+ 114           *      RT_ERR_NOT_ALLOWED  - Invalid operation
+ 115           * Note:
+ 116           *      None
+ 117           */
+ 118          ret_t rtl8367c_setAsicUnknownIPv4MulticastBehavior(uint32 port, uint32 behave)
+ 119          {
+ 120   1          if(port >  RTL8367C_PORTIDMAX)
+ 121   1              return RT_ERR_PORT_ID;
+ 122   1      
+ 123   1          if(behave >= L3_UNKOWN_MULTICAST_END)
+ 124   1              return RT_ERR_NOT_ALLOWED;
+ 125   1      
+ 126   1          return rtl8367c_setAsicRegBits(RTL8367C_UNKNOWN_IPV4_MULTICAST_REG(port), RTL8367C_UNKNOWN_IPV4_MULTIC
+             -AST_MASK(port), behave);
+ 127   1      }
+ 128          #if 0 //NOT used
+              /* Function Name:
+               *      rtl8367c_getAsicUnknownIPv4MulticastBehavior
+               * Description:
+               *      Get behavior of IPv4 multicast
+               * Input:
+               *      port    - Physical port number (0~7)
+               *      pBehave     - 0: flooding, 1: drop, 2: trap
+               * Output:
+               *      None
+               * Return:
+               *      RT_ERR_OK       - Success
+               *      RT_ERR_SMI      - SMI access error
+               *      RT_ERR_PORT_ID  - Invalid port number
+               * Note:
+               *      None
+               */
+              ret_t rtl8367c_getAsicUnknownIPv4MulticastBehavior(uint32 port, uint32 *pBehave)
+              {
+                  if(port >  RTL8367C_PORTIDMAX)
+                      return RT_ERR_PORT_ID;
+              
+                  return rtl8367c_getAsicRegBits(RTL8367C_UNKNOWN_IPV4_MULTICAST_REG(port), RTL8367C_UNKNOWN_IPV4_MULTIC
+             -AST_MASK(port), pBehave);
+              }
+              /* Function Name:
+               *      rtl8367c_setAsicUnknownIPv6MulticastBehavior
+               * Description:
+               *      Set behavior of IPv6 multicast
+               * Input:
+               *      port    - Physical port number (0~7)
+               *      behave  - 0: flooding, 1: drop, 2: trap
+               * Output:
+               *      None
+               * Return:
+               *      RT_ERR_OK       - Success
+               *      RT_ERR_SMI      - SMI access error
+               *      RT_ERR_PORT_ID    - Invalid port number
+               *      RT_ERR_NOT_ALLOWED  - Invalid operation
+               * Note:
+               *      None
+               */
+C51 COMPILER V9.60.0.0   RTL8367C_ASICDRV_UNKNOWNMULTICAST                                 11/23/2026 10:59:49 PAGE 4   
+
+              ret_t rtl8367c_setAsicUnknownIPv6MulticastBehavior(uint32 port, uint32 behave)
+              {
+                  if(port >  RTL8367C_PORTIDMAX)
+                      return RT_ERR_PORT_ID;
+              
+                  if(behave >= L3_UNKOWN_MULTICAST_END)
+                      return RT_ERR_NOT_ALLOWED;
+              
+                  return rtl8367c_setAsicRegBits(RTL8367C_UNKNOWN_IPV6_MULTICAST_REG(port), RTL8367C_UNKNOWN_IPV6_MULTIC
+             -AST_MASK(port), behave);
+              }
+              /* Function Name:
+               *      rtl8367c_getAsicUnknownIPv6MulticastBehavior
+               * Description:
+               *      Get behavior of IPv6 multicast
+               * Input:
+               *      port    - Physical port number (0~7)
+               *      pBehave     - 0: flooding, 1: drop, 2: trap
+               * Output:
+               *      None
+               * Return:
+               *      RT_ERR_OK       - Success
+               *      RT_ERR_SMI      - SMI access error
+               *      RT_ERR_PORT_ID  - Invalid port number
+               * Note:
+               *      None
+               */
+              ret_t rtl8367c_getAsicUnknownIPv6MulticastBehavior(uint32 port, uint32 *pBehave)
+              {
+                  if(port >  RTL8367C_PORTIDMAX)
+                      return RT_ERR_PORT_ID;
+              
+                  return rtl8367c_getAsicRegBits(RTL8367C_UNKNOWN_IPV6_MULTICAST_REG(port), RTL8367C_UNKNOWN_IPV6_MULTIC
+             -AST_MASK(port), pBehave);
+              }
+              /* Function Name:
+               *      rtl8367c_setAsicUnknownMulticastTrapPriority
+               * Description:
+               *      Set trap priority of unknown multicast frame
+               * Input:
+               *      priority    - priority (0~7)
+               * Output:
+               *      None
+               * Return:
+               *      RT_ERR_OK               - Success
+               *      RT_ERR_SMI              - SMI access error
+               *      RT_ERR_QOS_INT_PRIORITY - Invalid priority
+               * Note:
+               *      None
+               */
+              ret_t rtl8367c_setAsicUnknownMulticastTrapPriority(uint32 priority)
+              {
+                  if(priority > RTL8367C_PRIMAX)
+                      return RT_ERR_QOS_INT_PRIORITY;
+              
+                  return rtl8367c_setAsicRegBits(RTL8367C_QOS_TRAP_PRIORITY_CTRL0_REG, RTL8367C_UNKNOWN_MC_PRIORTY_MASK,
+             - priority);
+              }
+              /* Function Name:
+               *      rtl8367c_getAsicUnknownMulticastTrapPriority
+               * Description:
+               *      Get trap priority of unknown multicast frame
+C51 COMPILER V9.60.0.0   RTL8367C_ASICDRV_UNKNOWNMULTICAST                                 11/23/2026 10:59:49 PAGE 5   
+
+               * Input:
+               *      pPriority   - priority (0~7)
+               * Output:
+               *      None
+               * Return:
+               *      RT_ERR_OK   - Success
+               *      RT_ERR_SMI  - SMI access error
+               * Note:
+               *      None
+               */
+              ret_t rtl8367c_getAsicUnknownMulticastTrapPriority(uint32 *pPriority)
+              {
+                  return rtl8367c_getAsicRegBits(RTL8367C_QOS_TRAP_PRIORITY_CTRL0_REG, RTL8367C_UNKNOWN_MC_PRIORTY_MASK,
+             - pPriority);
+              }
+              #endif
+
+
+MODULE INFORMATION:   STATIC OVERLAYABLE
+   CODE SIZE        =    157    ----
+   CONSTANT SIZE    =   ----    ----
+   XDATA SIZE       =   ----       8
+   PDATA SIZE       =   ----    ----
+   DATA SIZE        =   ----    ----
+   IDATA SIZE       =   ----    ----
+   BIT SIZE         =   ----    ----
+   EDATA SIZE       =   ----    ----
+   HDATA SIZE       =   ----    ----
+   XDATA CONST SIZE =   ----    ----
+   FAR CONST SIZE   =   ----    ----
+END OF MODULE INFORMATION.
+
+
+C51 COMPILATION COMPLETE.  0 WARNING(S),  0 ERROR(S)
